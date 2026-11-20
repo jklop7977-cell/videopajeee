@@ -1,0 +1,126 @@
+"""Настройки приложения и их сохранение на диск."""
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass, field, fields
+
+APP_NAME = "VideoPajeee"
+
+
+def app_dir() -> str:
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    elif sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Application Support")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    d = os.path.join(base, APP_NAME)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def default_output_dir() -> str:
+    videos = os.path.join(os.path.expanduser("~"), "Videos")
+    base = videos if os.path.isdir(videos) else os.path.expanduser("~")
+    return os.path.join(base, APP_NAME)
+
+
+@dataclass
+class Banner:
+    path: str
+    start: float = 0.0          # секунда начала показа
+    duration: float = 3.0       # сколько секунд показывать
+    position: str = "seam"      # top | center | seam | bottom
+    width_pct: int = 80         # ширина баннера в % от ширины кадра
+
+
+@dataclass
+class Settings:
+    # --- нарезка ---
+    split_mode: str = "length"  # parts | length | both
+    parts: int = 5
+    seg_seconds: float = 60.0
+    both_spread: bool = False   # для режима both: раскидать отрывки по всему видео
+    skip_start: float = 0.0
+    skip_end: float = 0.0
+    min_tail: float = 10.0      # хвост короче этого приклеивается к предыдущему отрывку
+    max_height: int = 1080
+
+    # --- оформление ---
+    filler_enabled: bool = True
+    filler_dir: str = ""
+    main_position: str = "top"  # top | bottom
+    main_ratio: int = 50        # % высоты кадра под основное видео
+    main_fit: str = "crop"      # crop | blur | fit
+    out_width: int = 1080
+    out_height: int = 1920
+    fps: int = 30
+    crf: int = 20
+    preset: str = "veryfast"
+
+    # --- баннеры ---
+    banners: list = field(default_factory=list)
+    banner_mode: str = "clip"   # clip (таймкод внутри каждого отрывка) | source (таймкод исходника)
+
+    # --- вывод ---
+    output_dir: str = field(default_factory=default_output_dir)
+    parallel: int = 2
+    keep_source: bool = True
+
+    def banner_objs(self):
+        return [b if isinstance(b, Banner) else Banner(**b) for b in self.banners]
+
+
+def _settings_path() -> str:
+    return os.path.join(app_dir(), "settings.json")
+
+
+def load_settings() -> Settings:
+    s = Settings()
+    try:
+        with open(_settings_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        names = {f.name for f in fields(Settings)}
+        for k, v in data.items():
+            if k in names:
+                setattr(s, k, v)
+        s.banners = [Banner(**b) if isinstance(b, dict) else b for b in s.banners]
+    except Exception:
+        pass
+    return s
+
+
+def save_settings(s: Settings) -> None:
+    data = asdict(s)
+    try:
+        with open(_settings_path(), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def parse_time(text) -> float:
+    """'90' -> 90, '1:30' -> 90, '1:02:03' -> 3723, '2,5' -> 2.5"""
+    if isinstance(text, (int, float)):
+        return float(text)
+    t = str(text).strip().replace(",", ".")
+    if not t:
+        return 0.0
+    parts = t.split(":")
+    total = 0.0
+    for p in parts:
+        total = total * 60 + float(p or 0)
+    if total < 0:
+        raise ValueError("Время не может быть отрицательным")
+    return total
+
+
+def fmt_time(sec: float) -> str:
+    sec = max(0.0, float(sec))
+    h = int(sec // 3600)
+    m = int(sec % 3600 // 60)
+    s = sec % 60
+    s_txt = f"{s:04.1f}" if abs(s - round(s)) > 1e-6 else f"{int(round(s)):02d}"
+    if h:
+        return f"{h}:{m:02d}:{s_txt}"
+    return f"{m}:{s_txt}"
