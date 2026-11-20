@@ -6,23 +6,26 @@ from __future__ import annotations
 
 import os
 import queue
-import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from vp_core.config import Banner, Settings, fmt_time, load_settings, parse_time, save_settings
 from vp_core.jobs import CANCELLED, DONE, FAILED, QUEUED, RUNNING, JobManager
 from vp_core.render import BANNER_EXT, VIDEO_EXT, FillerPicker, clip_count_preview, parse_ranges
+from vp_core.tiktok import AccountStore
+from vp_core.uploads import UploadManager
+from vp_ui.theme import Theme, add_text_menu, bar, card, open_path, resource, scrolled_tree
 
-APP_TITLE = "VideoPajeee — нарезка видео для TikTok"
+APP_NAME = "VideoPajeee"
 
 SPLIT_MODES = [
-    ("length", "Резать по длительности (каждый отрывок по X сек)"),
-    ("parts", "Разделить на N равных частей"),
-    ("both", "Сделать N отрывков по X сек"),
-    ("ranges", "Вырезать свои моменты (с таймкода по таймкод)"),
+    ("length", "По длительности — каждый отрывок по X сек"),
+    ("parts", "На N равных частей"),
+    ("both", "N отрывков по X сек"),
+    ("ranges", "Свои моменты — с таймкода по таймкод"),
 ]
 FIT_MODES = [
     ("crop", "Обрезать края, заполнить всю область"),
@@ -46,28 +49,12 @@ RESOLUTIONS = [((1080, 1920), "1080 × 1920 (TikTok, рекомендуется)
 HEIGHTS = [(720, "720p"), (1080, "1080p"), (1440, "1440p"), (2160, "4K")]
 
 
-def open_path(path):
-    if not path or not os.path.exists(path):
-        return
-    if sys.platform == "win32":
-        os.startfile(path)  # noqa: S606
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", path])
-    else:
-        subprocess.Popen(["xdg-open", path])
-
-
 def label_of(pairs, key):
     return next((lbl for k, lbl in pairs if k == key), pairs[0][1])
 
 
 def key_of(pairs, label):
     return next((k for k, lbl in pairs if lbl == label), pairs[0][0])
-
-
-def bar(frac, width=12):
-    n = int(round(frac * width))
-    return "█" * n + "░" * (width - n) + f" {frac * 100:3.0f}%"
 
 
 # =====================================================================
@@ -86,42 +73,46 @@ class BannerDialog(tk.Toplevel):
         self.v_pos = tk.StringVar(value=label_of(POSITIONS, b.position))
         self.v_width = tk.IntVar(value=int(b.width_pct))
 
-        f = ttk.Frame(self, padding=14)
+        f = ttk.Frame(self, padding=20)
         f.grid(sticky="nsew")
-        ttk.Label(f, text="Файл (картинка PNG/JPG, GIF или видео):").grid(row=0, column=0, columnspan=3, sticky="w")
-        ttk.Entry(f, textvariable=self.v_path, width=52).grid(row=1, column=0, columnspan=2, sticky="we", pady=(2, 8))
-        ttk.Button(f, text="Обзор…", command=self._browse).grid(row=1, column=2, padx=(6, 0), pady=(2, 8))
+        f.columnconfigure(1, weight=1)
+        ttk.Label(f, text="Рекламный баннер", style="Section.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(f, text="Картинка PNG/JPG (прозрачность сохраняется), GIF или видео",
+                  style="Hint.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 12))
+        e = ttk.Entry(f, textvariable=self.v_path, width=50)
+        e.grid(row=2, column=0, columnspan=2, sticky="we")
+        add_text_menu(e)
+        ttk.Button(f, text="Обзор…", command=self._browse).grid(row=2, column=2, padx=(8, 0))
 
-        ttk.Label(f, text="Показать с (мм:сс или секунды):").grid(row=2, column=0, sticky="w")
-        ttk.Entry(f, textvariable=self.v_start, width=12).grid(row=2, column=1, sticky="w", pady=3)
-        ttk.Label(f, text="Сколько секунд показывать:").grid(row=3, column=0, sticky="w")
-        ttk.Entry(f, textvariable=self.v_dur, width=12).grid(row=3, column=1, sticky="w", pady=3)
-        ttk.Label(f, text="Где показывать:").grid(row=4, column=0, sticky="w")
-        ttk.Combobox(f, textvariable=self.v_pos, values=[l for _, l in POSITIONS], state="readonly",
-                     width=36).grid(row=4, column=1, columnspan=2, sticky="w", pady=3)
-        ttk.Label(f, text="Ширина баннера, % от кадра:").grid(row=5, column=0, sticky="w")
+        rows = [("Показать с (мм:сс или сек)", ttk.Entry(f, textvariable=self.v_start, width=12)),
+                ("Сколько секунд показывать", ttk.Entry(f, textvariable=self.v_dur, width=12)),
+                ("Где показывать", ttk.Combobox(f, textvariable=self.v_pos, values=[l for _, l in POSITIONS],
+                                                state="readonly", width=34))]
+        for i, (lbl, w) in enumerate(rows, start=3):
+            ttk.Label(f, text=lbl).grid(row=i, column=0, sticky="w", pady=6, padx=(0, 12))
+            w.grid(row=i, column=1, columnspan=2, sticky="w")
+        ttk.Label(f, text="Ширина, % от кадра").grid(row=6, column=0, sticky="w", pady=6)
         wf = ttk.Frame(f)
-        wf.grid(row=5, column=1, columnspan=2, sticky="w", pady=3)
-        ttk.Scale(wf, from_=10, to=100, variable=self.v_width, length=200,
-                  command=lambda _v: self.v_width.set(int(float(_v)))).pack(side="left")
-        ttk.Label(wf, textvariable=self.v_width, width=4).pack(side="left", padx=6)
+        wf.grid(row=6, column=1, columnspan=2, sticky="w")
+        ttk.Scale(wf, from_=10, to=100, variable=self.v_width, length=220,
+                  command=lambda v: self.v_width.set(int(float(v)))).pack(side="left")
+        ttk.Label(wf, textvariable=self.v_width, width=4).pack(side="left", padx=8)
 
         bf = ttk.Frame(f)
-        bf.grid(row=6, column=0, columnspan=3, sticky="e", pady=(12, 0))
+        bf.grid(row=7, column=0, columnspan=3, sticky="e", pady=(16, 0))
         ttk.Button(bf, text="Отмена", command=self.destroy).pack(side="right")
-        ttk.Button(bf, text="Сохранить", command=self._ok).pack(side="right", padx=6)
+        ttk.Button(bf, text="Сохранить", style="Accent.TButton", command=self._ok).pack(side="right", padx=8)
 
         self.bind("<Return>", lambda _e: self._ok())
         self.bind("<Escape>", lambda _e: self.destroy())
         self.grab_set()
         if not b.path:
-            self.after(50, self._browse)
+            self.after(80, self._browse)
 
     def _browse(self):
         p = filedialog.askopenfilename(
             parent=self, title="Выберите баннер",
-            filetypes=[("Картинки и видео", " ".join("*" + e for e in sorted(BANNER_EXT))), ("Все файлы", "*.*")],
-        )
+            filetypes=[("Картинки и видео", " ".join("*" + e for e in sorted(BANNER_EXT))), ("Все файлы", "*.*")])
         if p:
             self.v_path.set(p)
 
@@ -146,15 +137,27 @@ class BannerDialog(tk.Toplevel):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title(APP_TITLE)
-        self.minsize(900, 760)
-        self.geometry("1060x900")
-        self._setup_style()
-
+        self.title(APP_NAME)
         self.settings = load_settings()
+        self.theme = Theme(self, self.settings.theme)
+        self.theme.apply()
+        self._set_icon()
+        self._fit_window()
+
+        self.log_lines: list[str] = []
         self.log_q = queue.Queue()
-        self.manager = JobManager(log=self.log_q.put, parallel=self.settings.parallel)
+        self.manager = JobManager(log=self.log_q.put, parallel=self.settings.parallel, on_done=self._on_job_done)
         self.banners = list(self.settings.banner_objs())
+
+        # TikTok
+        self.tt_store = AccountStore()
+        self.tt_state = {"key": self.settings.tt_client_key, "secret": self.settings.tt_client_secret,
+                         "interval": self.settings.tt_interval, "auto": self.settings.tt_auto,
+                         "distribution": self.settings.tt_distribution, "caption": self.settings.tt_caption,
+                         "tags": self.settings.tt_hashtags}
+        self.uploads = UploadManager(
+            self.tt_store, lambda: (self.tt_state["key"], self.tt_state["secret"], self.tt_state["interval"]),
+            log=self.log_q.put)
 
         self._make_vars()
         self._build()
@@ -164,16 +167,19 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(400, self._tick)
 
-    # ------------------------------------------------------------ стиль
-    def _setup_style(self):
-        st = ttk.Style(self)
-        if sys.platform == "win32" and "vista" in st.theme_names():
-            st.theme_use("vista")
-        elif "clam" in st.theme_names():
-            st.theme_use("clam")
-        st.configure("Big.TButton", font=("Segoe UI", 11, "bold"), padding=(14, 8))
-        st.configure("Hint.TLabel", foreground="#666")
-        st.configure("Treeview", rowheight=26)
+    # ------------------------------------------------------------ окно
+    def _set_icon(self):
+        try:
+            self._icon = tk.PhotoImage(file=resource("assets", "icon.png"))
+            self.iconphoto(True, self._icon)
+        except tk.TclError:
+            pass
+
+    def _fit_window(self):
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = min(1240, int(sw * 0.94)), min(980, int(sh * 0.90))
+        self.geometry(f"{w}x{h}+{(sw - w) // 2}+{max(0, (sh - h) // 3)}")
+        self.minsize(min(980, w), min(700, h))
 
     # ------------------------------------------------------------ переменные
     def _make_vars(self):
@@ -197,12 +203,12 @@ class App(tk.Tk):
         self.v_fps = tk.StringVar(value=str(s.fps))
         self.v_quality = tk.StringVar(value=label_of(QUALITY, s.crf))
         self.v_preset = tk.StringVar(value=label_of(PRESETS, s.preset))
-
         self.v_banner_mode = tk.StringVar(value=s.banner_mode)
-
         self.v_out = tk.StringVar(value=s.output_dir)
         self.v_keep = tk.BooleanVar(value=s.keep_source)
         self.v_parallel = tk.StringVar(value=str(s.parallel))
+        self.v_dark = tk.BooleanVar(value=self.theme.mode == "dark")
+        self.v_page = tk.StringVar(value="cut")
 
         for v in (self.v_mode, self.v_parts, self.v_secs, self.v_spread, self.v_skip_start,
                   self.v_skip_end, self.v_min_tail, self.v_ranges_split):
@@ -210,117 +216,267 @@ class App(tk.Tk):
         self.v_filler_dir.trace_add("write", lambda *_: self._update_filler_count())
         self.v_parallel.trace_add("write", lambda *_: self._apply_parallel())
 
-    # ------------------------------------------------------------ интерфейс
+    # ------------------------------------------------------------ каркас
     def _build(self):
-        root = ttk.Frame(self, padding=10)
-        root.pack(fill="both", expand=True)
-        root.columnconfigure(0, weight=1)
-        root.rowconfigure(2, weight=1)
+        outer = ttk.Frame(self, padding=(20, 14, 20, 10))
+        outer.pack(fill="both", expand=True)
+        outer.columnconfigure(0, weight=1)
+        outer.rowconfigure(1, weight=1)
 
-        # --- ссылки
-        lf = ttk.LabelFrame(root, text=" 1. Ссылки на YouTube (по одной на строку) ", padding=8)
-        lf.grid(row=0, column=0, sticky="we")
-        lf.columnconfigure(0, weight=1)
-        self.txt_urls = tk.Text(lf, height=4, wrap="none", font=("Consolas", 10), undo=True)
-        self.txt_urls.grid(row=0, column=0, rowspan=3, sticky="nsew")
-        self._add_context_menu(self.txt_urls)
-        ttk.Button(lf, text="▶  Нарезать", style="Big.TButton", command=self._add_jobs).grid(
-            row=0, column=1, sticky="we", padx=(8, 0))
-        ttk.Button(lf, text="Вставить из буфера", command=self._paste).grid(row=1, column=1, sticky="we", padx=(8, 0), pady=3)
-        ttk.Button(lf, text="Файлы с компьютера…", command=self._add_files).grid(row=2, column=1, sticky="we", padx=(8, 0))
+        # шапка
+        head = ttk.Frame(outer)
+        head.grid(row=0, column=0, sticky="we", pady=(0, 12))
+        head.columnconfigure(1, weight=1)
+        brand = ttk.Frame(head)
+        brand.grid(row=0, column=0, sticky="w")
+        try:
+            self._logo = tk.PhotoImage(file=resource("assets", "icon.png")).subsample(6, 6)
+            ttk.Label(brand, image=self._logo).pack(side="left", padx=(0, 10))
+        except tk.TclError:
+            pass
+        ttk.Label(brand, text="Video", style="Title.TLabel").pack(side="left")
+        ttk.Label(brand, text="Pajeee", style="Brand.TLabel").pack(side="left")
 
-        # --- настройки
-        nb = ttk.Notebook(root)
-        nb.grid(row=1, column=0, sticky="we", pady=8)
-        nb.add(self._tab_split(nb), text="  2. Нарезка  ")
-        nb.add(self._tab_layout(nb), text="  3. Сдвг-видео и кадр  ")
-        nb.add(self._tab_banners(nb), text="  4. Рекламные баннеры  ")
-        nb.add(self._tab_output(nb), text="  5. Сохранение  ")
+        nav = ttk.Frame(head)
+        nav.grid(row=0, column=1)
+        for key, text in (("cut", "✂   Нарезка"), ("tiktok", "⇪   Публикация в TikTok")):
+            ttk.Radiobutton(nav, text=text, value=key, variable=self.v_page, style="Toggle.TButton",
+                            command=self._show_page, width=24).pack(side="left", padx=4)
 
-        # --- очередь
-        qf = ttk.LabelFrame(root, text=" Очередь ", padding=8)
-        qf.grid(row=2, column=0, sticky="nsew")
-        qf.columnconfigure(0, weight=1)
-        qf.rowconfigure(1, weight=1)
+        ttk.Checkbutton(head, text="Тёмная тема", variable=self.v_dark, style="Switch.TCheckbutton",
+                        command=self._toggle_theme).grid(row=0, column=2, sticky="e")
 
-        top = ttk.Frame(qf)
-        top.grid(row=0, column=0, sticky="we", pady=(0, 6))
-        ttk.Label(top, text="Обрабатывать одновременно:").pack(side="left")
-        ttk.Spinbox(top, from_=1, to=16, width=4, textvariable=self.v_parallel).pack(side="left", padx=4)
+        # страницы
+        pages = ttk.Frame(outer)
+        pages.grid(row=1, column=0, sticky="nsew")
+        pages.columnconfigure(0, weight=1)
+        pages.rowconfigure(0, weight=1)
+        self.pages = {"cut": self._page_cut(pages)}
+        from vp_ui.tiktok_page import TikTokPage
+
+        self.tt_page = TikTokPage(pages, self)
+        self.pages["tiktok"] = self.tt_page
+        for p in self.pages.values():
+            p.grid(row=0, column=0, sticky="nsew")
+        self._show_page()
+
+        # строка состояния
+        sb = ttk.Frame(outer)
+        sb.grid(row=2, column=0, sticky="we", pady=(10, 0))
+        sb.columnconfigure(0, weight=1)
+        self.lbl_status = ttk.Label(sb, text="Готов к работе", style="Status.TLabel")
+        self.lbl_status.grid(row=0, column=0, sticky="w")
+        ttk.Button(sb, text="Журнал", command=self._show_log).grid(row=0, column=1, sticky="e")
+
+    def _show_page(self):
+        self.pages[self.v_page.get()].tkraise()
+
+    def _toggle_theme(self):
+        self.theme.apply("dark" if self.v_dark.get() else "light")
+
+    # ------------------------------------------------------------ страница «Нарезка»
+    def _page_cut(self, parent):
+        page = ttk.Frame(parent)
+        page.columnconfigure(0, weight=1)
+        page.rowconfigure(2, weight=1)
+
+        c = ttk.Frame(page, style="Card.TFrame", padding=14)
+        c.grid(row=0, column=0, sticky="we")
+        c.columnconfigure(0, weight=1)
+        hl = ttk.Frame(c)
+        hl.grid(row=0, column=0, sticky="we")
+        ttk.Label(hl, text="Ссылки на YouTube", style="Section.TLabel").pack(side="left")
+        ttk.Label(hl, text="по одной на строку · можно добавлять, пока идут старые",
+                  style="Hint.TLabel").pack(side="left", padx=12, pady=(4, 0))
+        self.txt_urls = self.theme.text(c, height=2, wrap="none")
+        self.txt_urls.grid(row=1, column=0, rowspan=2, sticky="nsew", pady=(8, 0))
+        add_text_menu(self.txt_urls)
+        ttk.Button(c, text="✂   Нарезать", style="Accent.TButton", width=24,
+                   command=self._add_jobs).grid(row=1, column=1, columnspan=2, sticky="nswe", padx=(12, 0), pady=(8, 0))
+        ttk.Button(c, text="Из буфера", command=self._paste).grid(
+            row=2, column=1, sticky="we", padx=(12, 0), pady=(6, 0))
+        ttk.Button(c, text="Файлы…", command=self._add_files).grid(
+            row=2, column=2, sticky="we", padx=(6, 0), pady=(6, 0))
+
+        nb = ttk.Notebook(page)
+        nb.grid(row=1, column=0, sticky="we", pady=10)
+        nb.add(self._tab_split(nb), text="Нарезка")
+        nb.add(self._tab_layout(nb), text="Сдвг-видео и кадр")
+        nb.add(self._tab_banners(nb), text="Рекламные баннеры")
+        nb.add(self._tab_output(nb), text="Сохранение")
+
+        c, body = card(page, None, padding=14)
+        c.grid(row=2, column=0, sticky="nsew")
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        top = ttk.Frame(body)
+        top.grid(row=0, column=0, sticky="we", pady=(0, 8))
+        ttk.Label(top, text="Очередь", style="Section.TLabel").pack(side="left", padx=(0, 20))
+        ttk.Label(top, text="Одновременно").pack(side="left")
+        ttk.Spinbox(top, from_=1, to=16, width=4, textvariable=self.v_parallel).pack(side="left", padx=8)
         ttk.Label(top, text="видео", style="Hint.TLabel").pack(side="left")
         self.lbl_summary = ttk.Label(top, text="", style="Hint.TLabel")
         self.lbl_summary.pack(side="right")
 
-        cols = ("title", "state", "progress", "clips", "detail")
-        self.tree = ttk.Treeview(qf, columns=cols, show="headings", selectmode="extended", height=7)
-        for c, t, w, st in [("title", "Видео", 300, True), ("state", "Статус", 90, False),
-                            ("progress", "Прогресс", 150, False), ("clips", "Отрывки", 70, False),
-                            ("detail", "Подробности", 260, True)]:
-            self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, stretch=st, anchor="w" if st else "center")
-        self.tree.grid(row=1, column=0, sticky="nsew")
-        sb = ttk.Scrollbar(qf, orient="vertical", command=self.tree.yview)
-        sb.grid(row=1, column=1, sticky="ns")
-        self.tree.configure(yscrollcommand=sb.set)
-        self.tree.tag_configure("done", foreground="#1a7f37")
-        self.tree.tag_configure("fail", foreground="#c62828")
-        self.tree.tag_configure("cancel", foreground="#888")
+        wrap, self.tree = scrolled_tree(body, [
+            ("title", "Видео", 320, True), ("state", "Статус", 110, False),
+            ("progress", "Прогресс", 190, False), ("clips", "Отрывки", 80, False),
+            ("detail", "Подробности", 280, True)], height=4)
+        self.theme.tree(self.tree)
+        wrap.grid(row=1, column=0, sticky="nsew")
         self.tree.bind("<Double-1>", lambda _e: self._open_selected())
 
-        bf = ttk.Frame(qf)
-        bf.grid(row=2, column=0, columnspan=2, sticky="we", pady=(6, 0))
-        ttk.Button(bf, text="Открыть папку", command=self._open_selected).pack(side="left")
-        ttk.Button(bf, text="Показать ошибку", command=self._show_error).pack(side="left", padx=4)
-        ttk.Button(bf, text="Повторить", command=self._retry_selected).pack(side="left")
-        ttk.Button(bf, text="Отменить", command=self._cancel_selected).pack(side="left", padx=4)
-        ttk.Button(bf, text="Убрать завершённые", command=self._clear_finished).pack(side="left")
-
-        # --- журнал
-        self.txt_log = tk.Text(root, height=4, state="disabled", font=("Consolas", 9), wrap="word",
-                               background="#f6f6f6")
-        self.txt_log.grid(row=3, column=0, sticky="we", pady=(8, 0))
+        bf = ttk.Frame(body)
+        bf.grid(row=2, column=0, sticky="we", pady=(8, 0))
+        for text, cmd in (("Открыть папку", self._open_selected), ("Показать ошибку", self._show_error),
+                          ("Повторить", self._retry_selected), ("Отменить", self._cancel_selected),
+                          ("Убрать завершённые", self._clear_finished)):
+            ttk.Button(bf, text=text, command=cmd).pack(side="left", padx=(0, 6))
+        return page
 
     def _tab_split(self, nb):
-        f = ttk.Frame(nb, padding=12)
-        f.columnconfigure(3, weight=1)
-        for r, (key, text) in enumerate(SPLIT_MODES):
-            ttk.Radiobutton(f, text=text, value=key, variable=self.v_mode).grid(row=r, column=0, columnspan=2, sticky="w")
-        ttk.Label(f, text="Длительность отрывка X (сек или мм:сс):").grid(row=0, column=2, sticky="e", padx=(30, 4))
-        ttk.Entry(f, textvariable=self.v_secs, width=10).grid(row=0, column=3, sticky="w")
-        ttk.Label(f, text="Количество частей N:").grid(row=1, column=2, sticky="e", padx=(30, 4))
-        ttk.Spinbox(f, from_=1, to=500, textvariable=self.v_parts, width=8).grid(row=1, column=3, sticky="w")
-        ttk.Checkbutton(f, text="N×X: раскидать отрывки по всему видео (а не подряд с начала)",
-                        variable=self.v_spread).grid(row=2, column=2, columnspan=2, sticky="w", padx=(30, 0))
+        f = ttk.Frame(nb, padding=(16, 12))
+        f.columnconfigure(1, weight=1)
+        left = ttk.Frame(f)
+        left.grid(row=0, column=0, sticky="nw")
+        for key, text in SPLIT_MODES:
+            ttk.Radiobutton(left, text=text, value=key, variable=self.v_mode).pack(anchor="w", pady=2)
 
-        # свои таймкоды
-        rf = ttk.Frame(f)
-        rf.grid(row=4, column=0, columnspan=4, sticky="we", pady=(4, 0))
-        rf.columnconfigure(1, weight=1)
-        ttk.Label(rf, text="Таймкоды — каждая строка\nотдельный ролик:\n\n1:20 - 2:05\n10:00 - 11:30\n1:02:15 - 1:03:00",
-                  style="Hint.TLabel", justify="left").grid(row=0, column=0, rowspan=2, sticky="nw", padx=(20, 8))
-        self.txt_ranges = tk.Text(rf, height=4, width=30, wrap="none", font=("Consolas", 10), undo=True)
-        self.txt_ranges.grid(row=0, column=1, sticky="we")
+        right = ttk.Frame(f)
+        right.grid(row=0, column=1, sticky="nwe", padx=(32, 0))
+        right.columnconfigure(1, weight=1)
+        r = 0
+        for lbl, widget in (
+            ("Длительность отрывка X", ttk.Entry(right, textvariable=self.v_secs, width=10)),
+            ("Количество частей N", ttk.Spinbox(right, from_=1, to=500, textvariable=self.v_parts, width=8)),
+        ):
+            ttk.Label(right, text=lbl).grid(row=r, column=0, sticky="w", pady=3)
+            widget.grid(row=r, column=1, sticky="w", padx=(12, 0))
+            r += 1
+        ttk.Label(right, text="сек или мм:сс", style="Hint.TLabel").grid(row=0, column=1, sticky="w", padx=(110, 0))
+        ttk.Checkbutton(right, text="N×X: раскидать по всему видео, а не подряд с начала",
+                        variable=self.v_spread).grid(row=r, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        r += 1
+
+        rng = ttk.Frame(right)
+        rng.grid(row=r, column=0, columnspan=2, sticky="we", pady=(6, 0))
+        rng.columnconfigure(0, weight=1)
+        ttk.Label(rng, text="Свои моменты — каждая строка отдельный ролик:   1:20 - 2:05   или   с 10:00 до 11:30",
+                  style="Hint.TLabel").grid(row=0, column=0, sticky="w")
+        self.txt_ranges = self.theme.text(rng, height=2, width=36, wrap="none")
+        self.txt_ranges.grid(row=1, column=0, sticky="we", pady=(4, 0))
         self.txt_ranges.insert("1.0", self.settings.ranges)
         self.txt_ranges.edit_modified(False)
         self.txt_ranges.bind("<<Modified>>", self._on_ranges_changed)
-        self._add_context_menu(self.txt_ranges)
-        ttk.Checkbutton(rf, text="Длинные куски дополнительно резать на отрывки по X сек",
-                        variable=self.v_ranges_split).grid(row=1, column=1, sticky="w", pady=(2, 0))
+        add_text_menu(self.txt_ranges)
+        ttk.Checkbutton(rng, text="Длинные куски дополнительно резать по X сек",
+                        variable=self.v_ranges_split).grid(row=2, column=0, sticky="w", pady=(4, 0))
 
-        ttk.Separator(f).grid(row=5, column=0, columnspan=4, sticky="we", pady=8)
-        ttk.Label(f, text="Пропустить в начале:").grid(row=6, column=0, sticky="w")
-        ttk.Entry(f, textvariable=self.v_skip_start, width=10).grid(row=6, column=1, sticky="w")
-        ttk.Label(f, text="Пропустить в конце:").grid(row=7, column=0, sticky="w", pady=3)
-        ttk.Entry(f, textvariable=self.v_skip_end, width=10).grid(row=7, column=1, sticky="w")
-        ttk.Label(f, text="Хвост короче (сек) приклеить к прошлому отрывку:").grid(row=6, column=2, sticky="e", padx=(30, 4))
-        ttk.Entry(f, textvariable=self.v_min_tail, width=10).grid(row=6, column=3, sticky="w")
-        ttk.Label(f, text="Качество скачивания с YouTube:").grid(row=7, column=2, sticky="e", padx=(30, 4))
-        ttk.Combobox(f, textvariable=self.v_height, values=[l for _, l in HEIGHTS], state="readonly",
-                     width=8).grid(row=7, column=3, sticky="w")
+        ttk.Separator(f).grid(row=1, column=0, columnspan=2, sticky="we", pady=10)
+        bottom = ttk.Frame(f)
+        bottom.grid(row=2, column=0, columnspan=2, sticky="we")
+        items = [("Пропустить в начале", self.v_skip_start), ("Пропустить в конце", self.v_skip_end),
+                 ("Хвост короче, сек — приклеить", self.v_min_tail)]
+        for i, (lbl, var) in enumerate(items):
+            ttk.Label(bottom, text=lbl).grid(row=0, column=i * 2, sticky="w", padx=(0 if i == 0 else 24, 8))
+            ttk.Entry(bottom, textvariable=var, width=8).grid(row=0, column=i * 2 + 1, sticky="w")
+        ttk.Label(bottom, text="Качество с YouTube").grid(row=0, column=6, sticky="w", padx=(24, 8))
+        ttk.Combobox(bottom, textvariable=self.v_height, values=[l for _, l in HEIGHTS], state="readonly",
+                     width=7).grid(row=0, column=7, sticky="w")
         self.lbl_preview = ttk.Label(f, text="", style="Hint.TLabel")
-        self.lbl_preview.grid(row=8, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        self.lbl_preview.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
         return f
 
+    def _tab_layout(self, nb):
+        f = ttk.Frame(nb, padding=16)
+        f.columnconfigure(1, weight=1)
+        ttk.Checkbutton(f, text="Добавлять снизу залипательное сдвг-видео (резка мыла и т.п.)",
+                        variable=self.v_filler_on, style="Switch.TCheckbutton").grid(
+            row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(f, text="Папка со сдвг-видео").grid(row=1, column=0, sticky="w", pady=(10, 0))
+        e = ttk.Entry(f, textvariable=self.v_filler_dir)
+        e.grid(row=1, column=1, sticky="we", padx=8, pady=(10, 0))
+        add_text_menu(e)
+        ttk.Button(f, text="Обзор…", command=self._pick_filler_dir).grid(row=1, column=2, pady=(10, 0))
+        ttk.Button(f, text="Открыть", command=lambda: open_path(self.v_filler_dir.get())).grid(
+            row=1, column=3, padx=(6, 0), pady=(10, 0))
+        self.lbl_fillers = ttk.Label(f, text="", style="Hint.TLabel")
+        self.lbl_fillers.grid(row=2, column=1, columnspan=3, sticky="w", padx=8, pady=(2, 0))
+
+        g = ttk.Frame(f)
+        g.grid(row=3, column=0, columnspan=4, sticky="we", pady=(12, 0))
+        ttk.Label(g, text="Основное видео").grid(row=0, column=0, sticky="w")
+        pos = ttk.Frame(g)
+        pos.grid(row=0, column=1, sticky="w", padx=12)
+        ttk.Radiobutton(pos, text="Сверху", value="top", variable=self.v_main_pos).pack(side="left")
+        ttk.Radiobutton(pos, text="Снизу", value="bottom", variable=self.v_main_pos).pack(side="left", padx=12)
+
+        ttk.Label(g, text="Доля экрана").grid(row=1, column=0, sticky="w", pady=8)
+        rf = ttk.Frame(g)
+        rf.grid(row=1, column=1, sticky="w", padx=12)
+        ttk.Scale(rf, from_=30, to=70, variable=self.v_ratio, length=200,
+                  command=self._on_ratio).pack(side="left")
+        self.lbl_ratio = ttk.Label(rf, text="", width=24)
+        self.lbl_ratio.pack(side="left", padx=10)
+        ttk.Button(rf, text="50 / 50", command=lambda: self._on_ratio(50)).pack(side="left")
+        self._on_ratio(self.v_ratio.get())
+
+        combos = [("Как вписать видео", self.v_fit, FIT_MODES, 34), ("Разрешение", self.v_res, RESOLUTIONS, 34)]
+        for i, (lbl, var, pairs, w) in enumerate(combos, start=2):
+            ttk.Label(g, text=lbl).grid(row=i, column=0, sticky="w", pady=4)
+            ttk.Combobox(g, textvariable=var, values=[l for _, l in pairs], state="readonly", width=w).grid(
+                row=i, column=1, sticky="w", padx=12)
+        combos2 = [("Качество", self.v_quality, [l for _, l in QUALITY], 16),
+                   ("Скорость", self.v_preset, [l for _, l in PRESETS], 26),
+                   ("Кадров в секунду", self.v_fps, ["30", "60"], 6)]
+        for i, (lbl, var, vals, w) in enumerate(combos2, start=1):
+            ttk.Label(g, text=lbl).grid(row=i, column=2, sticky="w", padx=(24, 8), pady=4)
+            ttk.Combobox(g, textvariable=var, values=vals, state="readonly", width=w).grid(row=i, column=3, sticky="w")
+        ttk.Label(f, text="Ролики берутся из папки случайно, подряд не повторяются, со случайного места, без звука; "
+                          "короткие зацикливаются.", style="Hint.TLabel").grid(
+            row=4, column=0, columnspan=4, sticky="w", pady=(12, 0))
+        return f
+
+    def _tab_banners(self, nb):
+        f = ttk.Frame(nb, padding=16)
+        f.columnconfigure(0, weight=1)
+        ttk.Radiobutton(f, value="clip", variable=self.v_banner_mode,
+                        text="Таймкод внутри КАЖДОГО отрывка — 0:05 значит 5-я секунда каждого ролика"
+                        ).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Radiobutton(f, value="source", variable=self.v_banner_mode,
+                        text="Таймкод ИСХОДНОГО видео — баннер только в том отрывке, куда попал этот момент"
+                        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        wrap, self.btree = scrolled_tree(f, [
+            ("file", "Файл", 300, True), ("start", "С", 80, False), ("dur", "Сек", 70, False),
+            ("pos", "Где", 260, True), ("width", "Ширина", 80, False)], height=4, selectmode="browse")
+        wrap.grid(row=2, column=0, sticky="nsew", pady=(12, 0))
+        self.btree.bind("<Double-1>", lambda _e: self._edit_banner())
+        bf = ttk.Frame(f)
+        bf.grid(row=2, column=1, sticky="n", padx=(12, 0), pady=(12, 0))
+        ttk.Button(bf, text="＋  Добавить", style="Accent.TButton", command=self._add_banner).pack(fill="x")
+        for text, cmd in (("Изменить", self._edit_banner), ("Копия", self._dup_banner),
+                          ("Удалить", self._del_banner)):
+            ttk.Button(bf, text=text, command=cmd).pack(fill="x", pady=(6, 0))
+        return f
+
+    def _tab_output(self, nb):
+        f = ttk.Frame(nb, padding=16)
+        f.columnconfigure(1, weight=1)
+        ttk.Label(f, text="Куда сохранять ролики").grid(row=0, column=0, sticky="w")
+        e = ttk.Entry(f, textvariable=self.v_out)
+        e.grid(row=0, column=1, sticky="we", padx=8)
+        add_text_menu(e)
+        ttk.Button(f, text="Обзор…", command=self._pick_out_dir).grid(row=0, column=2)
+        ttk.Button(f, text="Открыть", command=lambda: (os.makedirs(self.v_out.get(), exist_ok=True),
+                                                       open_path(self.v_out.get()))).grid(row=0, column=3, padx=(6, 0))
+        ttk.Checkbutton(f, text="Хранить скачанные с YouTube оригиналы (папка «_исходники»)",
+                        variable=self.v_keep, style="Switch.TCheckbutton").grid(
+            row=1, column=0, columnspan=4, sticky="w", pady=(14, 0))
+        ttk.Label(f, text="Для каждого видео создаётся своя папка: «Название видео / Название - часть 01.mp4».",
+                  style="Hint.TLabel").grid(row=2, column=0, columnspan=4, sticky="w", pady=(12, 0))
+        return f
+
+    # ------------------------------------------------------------ мелочи
     def _on_ranges_changed(self, _e=None):
         if self.txt_ranges.edit_modified():
             self.txt_ranges.edit_modified(False)
@@ -328,117 +484,10 @@ class App(tk.Tk):
                 self.v_mode.set("ranges")
             self._update_preview()
 
-    def _tab_layout(self, nb):
-        f = ttk.Frame(nb, padding=12)
-        f.columnconfigure(1, weight=1)
-        ttk.Checkbutton(f, text="Добавлять снизу залипательное сдвг-видео (резка мыла и т.п.)",
-                        variable=self.v_filler_on).grid(row=0, column=0, columnspan=4, sticky="w")
-        ttk.Label(f, text="Папка со сдвг-видео:").grid(row=1, column=0, sticky="w", pady=4)
-        ttk.Entry(f, textvariable=self.v_filler_dir).grid(row=1, column=1, sticky="we", padx=4)
-        ttk.Button(f, text="Обзор…", command=self._pick_filler_dir).grid(row=1, column=2)
-        ttk.Button(f, text="Открыть", command=lambda: open_path(self.v_filler_dir.get())).grid(row=1, column=3, padx=(4, 0))
-        self.lbl_fillers = ttk.Label(f, text="", style="Hint.TLabel")
-        self.lbl_fillers.grid(row=2, column=1, columnspan=3, sticky="w", padx=4)
-
-        g = ttk.Frame(f)
-        g.grid(row=3, column=0, columnspan=4, sticky="we", pady=(8, 0))
-        ttk.Label(g, text="Основное видео:").grid(row=0, column=0, sticky="w")
-        ttk.Radiobutton(g, text="сверху", value="top", variable=self.v_main_pos).grid(row=0, column=1, sticky="w")
-        ttk.Radiobutton(g, text="снизу", value="bottom", variable=self.v_main_pos).grid(row=0, column=2, sticky="w", padx=8)
-
-        ttk.Label(g, text="Доля экрана под основное:").grid(row=1, column=0, sticky="w", pady=4)
-        self.lbl_ratio = ttk.Label(g, text="")
-        ttk.Scale(g, from_=30, to=70, variable=self.v_ratio, length=220,
-                  command=lambda v: self._on_ratio(v)).grid(row=1, column=1, columnspan=2, sticky="w")
-        self.lbl_ratio.grid(row=1, column=3, sticky="w", padx=6)
-        self._on_ratio(self.v_ratio.get())
-        ttk.Button(g, text="50/50", width=6, command=lambda: self._on_ratio(50)).grid(row=1, column=4)
-
-        ttk.Label(g, text="Как вписать основное видео:").grid(row=2, column=0, sticky="w", pady=4)
-        ttk.Combobox(g, textvariable=self.v_fit, values=[l for _, l in FIT_MODES], state="readonly",
-                     width=36).grid(row=2, column=1, columnspan=4, sticky="w")
-        ttk.Label(g, text="Разрешение:").grid(row=3, column=0, sticky="w", pady=4)
-        ttk.Combobox(g, textvariable=self.v_res, values=[l for _, l in RESOLUTIONS], state="readonly",
-                     width=36).grid(row=3, column=1, columnspan=4, sticky="w")
-        ttk.Label(g, text="Кадров в секунду:").grid(row=4, column=0, sticky="w", pady=4)
-        ttk.Combobox(g, textvariable=self.v_fps, values=["30", "60"], state="readonly", width=6).grid(
-            row=4, column=1, sticky="w")
-        ttk.Label(g, text="Качество:").grid(row=2, column=5, sticky="e", padx=(30, 4))
-        ttk.Combobox(g, textvariable=self.v_quality, values=[l for _, l in QUALITY], state="readonly",
-                     width=16).grid(row=2, column=6, sticky="w")
-        ttk.Label(g, text="Скорость обработки:").grid(row=3, column=5, sticky="e", padx=(30, 4))
-        ttk.Combobox(g, textvariable=self.v_preset, values=[l for _, l in PRESETS], state="readonly",
-                     width=26).grid(row=3, column=6, sticky="w")
-        ttk.Label(f, text="Сдвг-ролики берутся из папки случайно, без повторов подряд, с случайного места, "
-                          "без звука; короткие зацикливаются.", style="Hint.TLabel").grid(
-            row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        return f
-
-    def _tab_banners(self, nb):
-        f = ttk.Frame(nb, padding=12)
-        f.columnconfigure(0, weight=1)
-        ttk.Radiobutton(f, value="clip", variable=self.v_banner_mode,
-                        text="Таймкод внутри КАЖДОГО отрывка (например 0:05 — баннер на 5-й секунде каждого ролика)"
-                        ).grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Radiobutton(f, value="source", variable=self.v_banner_mode,
-                        text="Таймкод ИСХОДНОГО видео (баннер появится только в том отрывке, куда попал этот момент)"
-                        ).grid(row=1, column=0, columnspan=2, sticky="w")
-        cols = ("file", "start", "dur", "pos", "width")
-        self.btree = ttk.Treeview(f, columns=cols, show="headings", height=4, selectmode="browse")
-        for c, t, w in [("file", "Файл", 280), ("start", "С", 70), ("dur", "Сек", 60),
-                        ("pos", "Где", 230), ("width", "Ширина", 70)]:
-            self.btree.heading(c, text=t)
-            self.btree.column(c, width=w, stretch=(c == "file"), anchor="w" if c in ("file", "pos") else "center")
-        self.btree.grid(row=2, column=0, sticky="nsew", pady=(8, 0))
-        self.btree.bind("<Double-1>", lambda _e: self._edit_banner())
-        bf = ttk.Frame(f)
-        bf.grid(row=2, column=1, sticky="n", padx=(8, 0), pady=(8, 0))
-        ttk.Button(bf, text="Добавить…", command=self._add_banner).pack(fill="x")
-        ttk.Button(bf, text="Изменить…", command=self._edit_banner).pack(fill="x", pady=3)
-        ttk.Button(bf, text="Копия", command=self._dup_banner).pack(fill="x")
-        ttk.Button(bf, text="Удалить", command=self._del_banner).pack(fill="x", pady=3)
-        return f
-
-    def _tab_output(self, nb):
-        f = ttk.Frame(nb, padding=12)
-        f.columnconfigure(1, weight=1)
-        ttk.Label(f, text="Куда сохранять ролики:").grid(row=0, column=0, sticky="w")
-        ttk.Entry(f, textvariable=self.v_out).grid(row=0, column=1, sticky="we", padx=4)
-        ttk.Button(f, text="Обзор…", command=self._pick_out_dir).grid(row=0, column=2)
-        ttk.Button(f, text="Открыть", command=lambda: (os.makedirs(self.v_out.get(), exist_ok=True),
-                                                       open_path(self.v_out.get()))).grid(row=0, column=3, padx=(4, 0))
-        ttk.Checkbutton(f, text="Хранить скачанные с YouTube оригиналы (папка «_исходники»)",
-                        variable=self.v_keep).grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        ttk.Label(f, text="Для каждого видео создаётся своя папка: «Название видео / Название - часть 01.mp4».",
-                  style="Hint.TLabel").grid(row=2, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        return f
-
-    # ------------------------------------------------------------ мелочи UI
-    def _add_context_menu(self, widget):
-        m = tk.Menu(widget, tearoff=0)
-        m.add_command(label="Вставить", command=lambda: widget.event_generate("<<Paste>>"))
-        m.add_command(label="Копировать", command=lambda: widget.event_generate("<<Copy>>"))
-        m.add_command(label="Вырезать", command=lambda: widget.event_generate("<<Cut>>"))
-        m.add_separator()
-        m.add_command(label="Очистить", command=lambda: widget.delete("1.0", "end"))
-        widget.bind("<Button-3>", lambda e: m.tk_popup(e.x_root, e.y_root))
-        # Ctrl+V при русской раскладке
-        widget.bind("<Control-KeyPress>", self._ctrl_keys)
-
-    def _ctrl_keys(self, e):
-        mapping = {86: "<<Paste>>", 67: "<<Copy>>", 88: "<<Cut>>"}  # Windows keycodes V, C, X
-        if sys.platform == "win32" and e.keycode in mapping and e.keysym.lower() not in ("v", "c", "x"):
-            e.widget.event_generate(mapping[e.keycode])
-            return "break"
-        if e.keycode == 65 and sys.platform == "win32":  # Ctrl+A
-            e.widget.tag_add("sel", "1.0", "end")
-            return "break"
-        return None
-
     def _on_ratio(self, v):
         v = int(round(float(v)))
         self.v_ratio.set(v)
-        self.lbl_ratio.configure(text=f"{v}% основное / {100 - v}% сдвг")
+        self.lbl_ratio.configure(text=f"{v}% основное  ·  {100 - v}% сдвг")
 
     def _paste(self):
         try:
@@ -464,13 +513,13 @@ class App(tk.Tk):
             return
         d = self.v_filler_dir.get().strip()
         if not d:
-            self.lbl_fillers.configure(text="Папка не выбрана")
-            return
-        if not os.path.isdir(d):
-            self.lbl_fillers.configure(text="Такой папки нет")
-            return
-        n = len(FillerPicker(d))
-        self.lbl_fillers.configure(text=f"Найдено видео: {n}" + ("  — добавьте туда ролики!" if n == 0 else ""))
+            txt = "Папка не выбрана"
+        elif not os.path.isdir(d):
+            txt = "Такой папки нет"
+        else:
+            n = len(FillerPicker(d))
+            txt = f"Найдено видео: {n}" + ("  — добавьте туда ролики" if n == 0 else "")
+        self.lbl_fillers.configure(text=txt)
 
     def _update_preview(self):
         if not hasattr(self, "lbl_preview"):
@@ -482,17 +531,13 @@ class App(tk.Tk):
                 if not rngs:
                     self.lbl_preview.configure(text="Впишите таймкоды: по одной строке на ролик, например 1:20 - 2:05")
                     return
-                txt = ", ".join(f"{fmt_time(a)}–{fmt_time(b)} ({b - a:.0f} с)" for a, b in rngs[:6])
+                txt = ", ".join(f"{fmt_time(a)}–{fmt_time(b)}" for a, b in rngs[:6])
                 more = f" и ещё {len(rngs) - 6}" if len(rngs) > 6 else ""
-                extra = ""
-                if s.ranges_split:
-                    extra = f"   → после дорезки: {clip_count_preview(10 ** 7, s)}"
-                self.lbl_preview.configure(text=f"Кусков: {len(rngs)}:  {txt}{more}{extra}")
+                extra = f"  →  после дорезки: {clip_count_preview(10 ** 7, s)}" if s.ranges_split else ""
+                self.lbl_preview.configure(text=f"Получится кусков: {len(rngs)}  ·  {txt}{more}{extra}")
                 return
-            parts = []
-            for mins in (1, 10, 30):
-                parts.append(f"{mins} мин → {clip_count_preview(mins * 60, s)}")
-            self.lbl_preview.configure(text="Пример:   " + "   |   ".join(parts))
+            parts = [f"{m} мин → {clip_count_preview(m * 60, s)}" for m in (1, 10, 30)]
+            self.lbl_preview.configure(text="Пример:   " + "    ·    ".join(parts))
         except ValueError as e:
             self.lbl_preview.configure(text=f"⚠ {e}" if str(e) else "Проверьте значения")
 
@@ -553,7 +598,7 @@ class App(tk.Tk):
         try:
             s.parts = int(self.v_parts.get())
         except ValueError:
-            raise ValueError("Количество частей — целое число")
+            raise ValueError("Количество частей — целое число") from None
         s.seg_seconds = parse_time(self.v_secs.get())
         s.both_spread = bool(self.v_spread.get())
         s.ranges = self.txt_ranges.get("1.0", "end").strip() if hasattr(self, "txt_ranges") else ""
@@ -589,13 +634,19 @@ class App(tk.Tk):
             s.parallel = max(1, min(16, int(self.v_parallel.get())))
         except ValueError:
             s.parallel = 2
+        s.theme = self.theme.mode
+        self.tt_page.apply_to(s)
         return s
 
     def _save(self):
         try:
             save_settings(self.read_settings())
         except Exception:  # noqa: BLE001
-            pass
+            # даже если в полях нарезки ошибка — сохраним хотя бы TikTok и тему
+            s = load_settings()
+            s.theme = self.theme.mode
+            self.tt_page.apply_to(s)
+            save_settings(s)
 
     # ------------------------------------------------------------ задачи
     def _validate(self, s: Settings) -> bool:
@@ -611,9 +662,12 @@ class App(tk.Tk):
                 messagebox.showerror("Сдвг-видео", "В папке со сдвг-видео нет видеофайлов.")
                 return False
         missing = [b.path for b in s.banner_objs() if not os.path.exists(b.path)]
-        if missing:
-            if not messagebox.askyesno("Баннеры", "Не найдены файлы баннеров:\n" + "\n".join(missing) +
-                                       "\n\nПродолжить без них?"):
+        if missing and not messagebox.askyesno(
+                "Баннеры", "Не найдены файлы баннеров:\n" + "\n".join(missing) + "\n\nПродолжить без них?"):
+            return False
+        if s.tt_auto and not self.tt_store.enabled():
+            if not messagebox.askyesno("TikTok", "Включена автопубликация, но нет включённых аккаунтов TikTok.\n"
+                                                 "Нарезать без публикации?"):
                 return False
         return True
 
@@ -629,19 +683,20 @@ class App(tk.Tk):
         for src in sources:
             self.manager.add(src, s)
         self._refresh_jobs()
+        self._status(f"Добавлено в очередь: {len(sources)}")
         return True
 
     def _add_jobs(self):
-        lines = [ln.strip() for ln in self.txt_urls.get("1.0", "end").splitlines()]
         sources = []
-        for ln in lines:
+        for ln in (x.strip() for x in self.txt_urls.get("1.0", "end").splitlines()):
             if not ln:
+                continue
+            if os.path.isfile(ln):
+                sources.append(ln)
                 continue
             for part in ln.split():
                 if part.lower().startswith(("http", "www.", "youtu")) or os.path.isfile(part):
                     sources.append(part)
-            if os.path.isfile(ln) and ln not in sources:
-                sources.append(ln)
         if not sources:
             messagebox.showinfo("Нет ссылок", "Вставьте ссылки на YouTube (по одной на строку) "
                                               "или выберите файлы с компьютера.")
@@ -656,6 +711,19 @@ class App(tk.Tk):
         if files:
             self._add_sources(list(files))
 
+    def _on_job_done(self, job):
+        """Вызывается из рабочего потока, когда видео нарезано."""
+        s = job.settings
+        if not s.tt_auto or not job.files:
+            return
+        accounts = self.tt_store.enabled()
+        if not accounts:
+            self.log_q.put(f"[{job.id}] Автопубликация пропущена: нет включённых аккаунтов TikTok")
+            return
+        added = self.uploads.enqueue_files(job.files, accounts, s.tt_distribution, s.tt_caption,
+                                           s.tt_hashtags, total=len(job.files), title=job.title)
+        self.log_q.put(f"[{job.id}] В очередь TikTok добавлено публикаций: {len(added)}")
+
     def _selected_jobs(self):
         ids = set(self.tree.selection())
         return [j for j in self.manager.jobs if str(j.id) in ids]
@@ -663,6 +731,7 @@ class App(tk.Tk):
     def _open_selected(self):
         jobs = self._selected_jobs()
         if not jobs:
+            os.makedirs(self.v_out.get(), exist_ok=True)
             open_path(self.v_out.get())
             return
         for j in jobs[:3]:
@@ -702,7 +771,7 @@ class App(tk.Tk):
             clips = f"{j.clips_done}/{j.clips_total}" if j.clips_total else ""
             prog = bar(j.progress) if j.state in (RUNNING, DONE) else ""
             vals = (j.title, j.state, prog, clips, j.detail)
-            tag = {DONE: "done", FAILED: "fail", CANCELLED: "cancel"}.get(j.state, "")
+            tag = {DONE: "done", FAILED: "fail", CANCELLED: "cancel", RUNNING: "run"}.get(j.state, "")
             if iid in existing:
                 self.tree.item(iid, values=vals, tags=(tag,))
             else:
@@ -713,32 +782,50 @@ class App(tk.Tk):
         n_run = sum(j.state == RUNNING for j in jobs)
         n_q = sum(j.state == QUEUED for j in jobs)
         n_done = sum(j.state == DONE for j in jobs)
-        self.lbl_summary.configure(text=f"в работе: {n_run}   в очереди: {n_q}   готово: {n_done}")
+        self.lbl_summary.configure(text=f"в работе {n_run}   ·   в очереди {n_q}   ·   готово {n_done}")
+
+    # ------------------------------------------------------------ журнал
+    def _status(self, msg):
+        self.lbl_status.configure(text=msg)
+
+    def _show_log(self):
+        w = tk.Toplevel(self)
+        w.title("Журнал")
+        w.geometry("820x420")
+        t = self.theme.text(w, wrap="word")
+        t.pack(fill="both", expand=True, padx=12, pady=12)
+        t.insert("1.0", "\n".join(self.log_lines) or "Пока пусто")
+        t.configure(state="disabled")
+        t.see("end")
 
     def _tick(self):
         try:
             while True:
                 msg = self.log_q.get_nowait()
-                self.txt_log.configure(state="normal")
-                self.txt_log.insert("end", msg + "\n")
-                self.txt_log.see("end")
-                self.txt_log.configure(state="disabled")
+                line = time.strftime("%H:%M:%S  ") + msg
+                self.log_lines.append(line)
+                self._status(line.splitlines()[0][:180])
         except queue.Empty:
             pass
         self._refresh_jobs()
-        self.after(400, self._tick)
+        self.tt_page.refresh()
+        self.after(500, self._tick)
 
     def _on_close(self):
         busy = [j for j in self.manager.jobs if j.state in (RUNNING, QUEUED)]
-        if busy and not messagebox.askyesno("Выход", f"Ещё обрабатывается видео: {len(busy)}. Остановить и выйти?"):
+        up = [t for t in self.uploads.tasks if not t.finished]
+        if (busy or up) and not messagebox.askyesno(
+                "Выход", f"Ещё не закончено: нарезка — {len(busy)}, публикации — {len(up)}.\nОстановить и выйти?"):
             return
         self._save()
         for j in busy:
             self.manager.cancel(j)
+        for t in up:
+            self.uploads.cancel(t)
 
-        def wait_and_quit():
-            if any(j.thread and j.thread.is_alive() for j in busy):
-                self.after(200, wait_and_quit)
+        def wait_and_quit(n=0):
+            if n < 50 and any(j.thread and j.thread.is_alive() for j in busy):
+                self.after(200, wait_and_quit, n + 1)
             else:
                 self.destroy()
 
@@ -751,9 +838,9 @@ def main():
             import ctypes
 
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VideoPajeee.App")
         except Exception:  # noqa: BLE001
             pass
-    # заранее подготовить ffmpeg в фоне, чтобы первая задача стартовала быстрее
     from vp_core.ffmpeg_utils import ffmpeg_path
 
     threading.Thread(target=lambda: _safe(ffmpeg_path), daemon=True).start()

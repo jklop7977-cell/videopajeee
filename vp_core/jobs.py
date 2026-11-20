@@ -50,6 +50,7 @@ class Job:
         self.clips_done = 0
         self.clips_total = 0
         self.out_dir = ""
+        self.files = []
         self.error = ""
         self.cancel_event = threading.Event()
         self.thread = None
@@ -129,6 +130,7 @@ class Job:
                         pass
                     raise
                 self.clips_done = i + 1
+                self.files.append(out)
 
             self.progress = 1.0
             self.state = DONE
@@ -154,7 +156,8 @@ class Job:
 class JobManager:
     """Запускает до N задач одновременно, остальные ждут в очереди."""
 
-    def __init__(self, log=print, parallel=2):
+    def __init__(self, log=print, parallel=2, on_done=None):
+        self.on_done = on_done
         self.jobs = []
         self.parallel = max(1, int(parallel))
         self._lock = threading.RLock()
@@ -184,6 +187,11 @@ class JobManager:
 
     def _run(self, job: Job):
         job.run(self._log)
+        if job.state == DONE and self.on_done:
+            try:
+                self.on_done(job)
+            except Exception as e:  # noqa: BLE001
+                self._log(f"[{job.id}] {e}")
         self.pump()
 
     def cancel(self, job: Job):

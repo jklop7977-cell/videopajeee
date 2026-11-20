@@ -1,2 +1,3 @@
 yt-dlp[default]
 imageio-ffmpeg>=0.5
+sv-ttk>=2.6

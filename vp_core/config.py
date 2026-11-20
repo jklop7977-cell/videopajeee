@@ -69,6 +69,19 @@ class Settings:
     parallel: int = 2
     keep_source: bool = True
 
+    # --- TikTok ---
+    tt_client_key: str = ""
+    tt_client_secret: str = ""
+    tt_port: int = 8765
+    tt_auto: bool = False             # выкладывать готовые ролики автоматически
+    tt_distribution: str = "round"    # round — по очереди на аккаунты, all — во все аккаунты
+    tt_caption: str = "{title} | часть {part}"
+    tt_hashtags: str = "#fyp #рекомендации"
+    tt_interval: float = 15.0         # минут между публикациями в одном аккаунте
+
+    # --- внешний вид ---
+    theme: str = "dark"
+
     def banner_objs(self):
         return [b if isinstance(b, Banner) else Banner(**b) for b in self.banners]
 

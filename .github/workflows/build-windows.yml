@@ -19,7 +19,8 @@ jobs:
       - name: Сборка
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed --name VideoPajeee
-          --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all yt_dlp_ejs app.py
+          --icon assets/icon.ico --add-data "assets;assets"
+          --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all sv_ttk app.py
       - uses: actions/upload-artifact@v4
         with:
           name: VideoPajeee-windows
