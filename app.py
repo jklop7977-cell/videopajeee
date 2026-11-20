@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from vp_core.config import Banner, Settings, fmt_time, load_settings, parse_time, save_settings
 from vp_core.jobs import CANCELLED, DONE, FAILED, QUEUED, RUNNING, JobManager
-from vp_core.render import BANNER_EXT, VIDEO_EXT, FillerPicker, clip_count_preview
+from vp_core.render import BANNER_EXT, VIDEO_EXT, FillerPicker, clip_count_preview, parse_ranges
 
 APP_TITLE = "VideoPajeee — нарезка видео для TikTok"
 
@@ -22,6 +22,7 @@ SPLIT_MODES = [
     ("length", "Резать по длительности (каждый отрывок по X сек)"),
     ("parts", "Разделить на N равных частей"),
     ("both", "Сделать N отрывков по X сек"),
+    ("ranges", "Вырезать свои моменты (с таймкода по таймкод)"),
 ]
 FIT_MODES = [
     ("crop", "Обрезать края, заполнить всю область"),
@@ -146,8 +147,8 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_TITLE)
-        self.minsize(900, 680)
-        self.geometry("1040x800")
+        self.minsize(900, 760)
+        self.geometry("1060x900")
         self._setup_style()
 
         self.settings = load_settings()
@@ -181,6 +182,7 @@ class App(tk.Tk):
         self.v_parts = tk.StringVar(value=str(s.parts))
         self.v_secs = tk.StringVar(value=fmt_time(s.seg_seconds) if s.seg_seconds >= 60 else f"{s.seg_seconds:g}")
         self.v_spread = tk.BooleanVar(value=s.both_spread)
+        self.v_ranges_split = tk.BooleanVar(value=s.ranges_split)
         self.v_skip_start = tk.StringVar(value=fmt_time(s.skip_start))
         self.v_skip_end = tk.StringVar(value=fmt_time(s.skip_end))
         self.v_min_tail = tk.StringVar(value=f"{s.min_tail:g}")
@@ -203,7 +205,7 @@ class App(tk.Tk):
         self.v_parallel = tk.StringVar(value=str(s.parallel))
 
         for v in (self.v_mode, self.v_parts, self.v_secs, self.v_spread, self.v_skip_start,
-                  self.v_skip_end, self.v_min_tail):
+                  self.v_skip_end, self.v_min_tail, self.v_ranges_split):
             v.trace_add("write", lambda *_: self._update_preview())
         self.v_filler_dir.trace_add("write", lambda *_: self._update_filler_count())
         self.v_parallel.trace_add("write", lambda *_: self._apply_parallel())
@@ -281,10 +283,8 @@ class App(tk.Tk):
     def _tab_split(self, nb):
         f = ttk.Frame(nb, padding=12)
         f.columnconfigure(3, weight=1)
-        r = 0
-        for key, text in SPLIT_MODES:
+        for r, (key, text) in enumerate(SPLIT_MODES):
             ttk.Radiobutton(f, text=text, value=key, variable=self.v_mode).grid(row=r, column=0, columnspan=2, sticky="w")
-            r += 1
         ttk.Label(f, text="Длительность отрывка X (сек или мм:сс):").grid(row=0, column=2, sticky="e", padx=(30, 4))
         ttk.Entry(f, textvariable=self.v_secs, width=10).grid(row=0, column=3, sticky="w")
         ttk.Label(f, text="Количество частей N:").grid(row=1, column=2, sticky="e", padx=(30, 4))
@@ -292,19 +292,41 @@ class App(tk.Tk):
         ttk.Checkbutton(f, text="N×X: раскидать отрывки по всему видео (а не подряд с начала)",
                         variable=self.v_spread).grid(row=2, column=2, columnspan=2, sticky="w", padx=(30, 0))
 
-        ttk.Separator(f).grid(row=3, column=0, columnspan=4, sticky="we", pady=8)
-        ttk.Label(f, text="Пропустить в начале:").grid(row=4, column=0, sticky="w")
-        ttk.Entry(f, textvariable=self.v_skip_start, width=10).grid(row=4, column=1, sticky="w")
-        ttk.Label(f, text="Пропустить в конце:").grid(row=5, column=0, sticky="w", pady=3)
-        ttk.Entry(f, textvariable=self.v_skip_end, width=10).grid(row=5, column=1, sticky="w")
-        ttk.Label(f, text="Хвост короче (сек) приклеить к прошлому отрывку:").grid(row=4, column=2, sticky="e", padx=(30, 4))
-        ttk.Entry(f, textvariable=self.v_min_tail, width=10).grid(row=4, column=3, sticky="w")
-        ttk.Label(f, text="Качество скачивания с YouTube:").grid(row=5, column=2, sticky="e", padx=(30, 4))
+        # свои таймкоды
+        rf = ttk.Frame(f)
+        rf.grid(row=4, column=0, columnspan=4, sticky="we", pady=(4, 0))
+        rf.columnconfigure(1, weight=1)
+        ttk.Label(rf, text="Таймкоды — каждая строка\nотдельный ролик:\n\n1:20 - 2:05\n10:00 - 11:30\n1:02:15 - 1:03:00",
+                  style="Hint.TLabel", justify="left").grid(row=0, column=0, rowspan=2, sticky="nw", padx=(20, 8))
+        self.txt_ranges = tk.Text(rf, height=4, width=30, wrap="none", font=("Consolas", 10), undo=True)
+        self.txt_ranges.grid(row=0, column=1, sticky="we")
+        self.txt_ranges.insert("1.0", self.settings.ranges)
+        self.txt_ranges.edit_modified(False)
+        self.txt_ranges.bind("<<Modified>>", self._on_ranges_changed)
+        self._add_context_menu(self.txt_ranges)
+        ttk.Checkbutton(rf, text="Длинные куски дополнительно резать на отрывки по X сек",
+                        variable=self.v_ranges_split).grid(row=1, column=1, sticky="w", pady=(2, 0))
+
+        ttk.Separator(f).grid(row=5, column=0, columnspan=4, sticky="we", pady=8)
+        ttk.Label(f, text="Пропустить в начале:").grid(row=6, column=0, sticky="w")
+        ttk.Entry(f, textvariable=self.v_skip_start, width=10).grid(row=6, column=1, sticky="w")
+        ttk.Label(f, text="Пропустить в конце:").grid(row=7, column=0, sticky="w", pady=3)
+        ttk.Entry(f, textvariable=self.v_skip_end, width=10).grid(row=7, column=1, sticky="w")
+        ttk.Label(f, text="Хвост короче (сек) приклеить к прошлому отрывку:").grid(row=6, column=2, sticky="e", padx=(30, 4))
+        ttk.Entry(f, textvariable=self.v_min_tail, width=10).grid(row=6, column=3, sticky="w")
+        ttk.Label(f, text="Качество скачивания с YouTube:").grid(row=7, column=2, sticky="e", padx=(30, 4))
         ttk.Combobox(f, textvariable=self.v_height, values=[l for _, l in HEIGHTS], state="readonly",
-                     width=8).grid(row=5, column=3, sticky="w")
+                     width=8).grid(row=7, column=3, sticky="w")
         self.lbl_preview = ttk.Label(f, text="", style="Hint.TLabel")
-        self.lbl_preview.grid(row=6, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        self.lbl_preview.grid(row=8, column=0, columnspan=4, sticky="w", pady=(8, 0))
         return f
+
+    def _on_ranges_changed(self, _e=None):
+        if self.txt_ranges.edit_modified():
+            self.txt_ranges.edit_modified(False)
+            if self.v_mode.get() != "ranges" and self.txt_ranges.get("1.0", "end").strip():
+                self.v_mode.set("ranges")
+            self._update_preview()
 
     def _tab_layout(self, nb):
         f = ttk.Frame(nb, padding=12)
@@ -455,12 +477,24 @@ class App(tk.Tk):
             return
         try:
             s = self._read_split(Settings())
+            if s.split_mode == "ranges":
+                rngs = parse_ranges(s.ranges)
+                if not rngs:
+                    self.lbl_preview.configure(text="Впишите таймкоды: по одной строке на ролик, например 1:20 - 2:05")
+                    return
+                txt = ", ".join(f"{fmt_time(a)}–{fmt_time(b)} ({b - a:.0f} с)" for a, b in rngs[:6])
+                more = f" и ещё {len(rngs) - 6}" if len(rngs) > 6 else ""
+                extra = ""
+                if s.ranges_split:
+                    extra = f"   → после дорезки: {clip_count_preview(10 ** 7, s)}"
+                self.lbl_preview.configure(text=f"Кусков: {len(rngs)}:  {txt}{more}{extra}")
+                return
             parts = []
             for mins in (1, 10, 30):
                 parts.append(f"{mins} мин → {clip_count_preview(mins * 60, s)}")
             self.lbl_preview.configure(text="Пример:   " + "   |   ".join(parts))
-        except ValueError:
-            self.lbl_preview.configure(text="Проверьте значения")
+        except ValueError as e:
+            self.lbl_preview.configure(text=f"⚠ {e}" if str(e) else "Проверьте значения")
 
     def _apply_parallel(self):
         try:
@@ -522,12 +556,16 @@ class App(tk.Tk):
             raise ValueError("Количество частей — целое число")
         s.seg_seconds = parse_time(self.v_secs.get())
         s.both_spread = bool(self.v_spread.get())
+        s.ranges = self.txt_ranges.get("1.0", "end").strip() if hasattr(self, "txt_ranges") else ""
+        s.ranges_split = bool(self.v_ranges_split.get())
         s.skip_start = parse_time(self.v_skip_start.get())
         s.skip_end = parse_time(self.v_skip_end.get())
         s.min_tail = parse_time(self.v_min_tail.get())
         if s.split_mode in ("parts", "both") and s.parts < 1:
             raise ValueError("Количество частей должно быть от 1")
-        if s.split_mode in ("length", "both") and s.seg_seconds < 1:
+        if s.split_mode == "ranges" and not parse_ranges(s.ranges):
+            raise ValueError("Впишите таймкоды кусков, например: 1:20 - 2:05 (каждый с новой строки)")
+        if s.split_mode in ("length", "both", "ranges") and s.seg_seconds < 1:
             raise ValueError("Длительность отрывка должна быть хотя бы 1 секунда")
         return s
 

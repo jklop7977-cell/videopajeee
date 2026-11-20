@@ -1,8 +1,9 @@
 """Планирование отрывков и сборка команды ffmpeg для одного отрывка."""
 import os
 import random
+import re
 
-from .config import Settings
+from .config import Settings, fmt_time, parse_time
 from .ffmpeg_utils import probe
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg"}
@@ -15,8 +16,62 @@ def even(x) -> int:
 
 
 # ---------------------------------------------------------------- отрывки
+_RANGE_SEP = re.compile(r"\s*(?:—|–|-)\s*|\s+(?:до|по)\s+|\s+", re.IGNORECASE)
+
+
+def parse_ranges(text: str):
+    """'1:20 - 2:05' (по одному на строку) -> [(80.0, 125.0), ...]"""
+    out = []
+    for n, line in enumerate((text or "").splitlines(), 1):
+        line = line.strip().strip(",;")
+        if not line or line.startswith("#"):
+            continue
+        line = re.sub(r"^(?:с|от)\s+", "", line, flags=re.IGNORECASE)
+        parts = [p for p in _RANGE_SEP.split(line, maxsplit=1) if p]
+        if len(parts) != 2:
+            raise ValueError(f"Строка {n}: «{line}» — нужно два таймкода, например 1:20 - 2:05")
+        try:
+            a, b = parse_time(parts[0]), parse_time(parts[1])
+        except ValueError:
+            raise ValueError(f"Строка {n}: не понял таймкоды «{line}»") from None
+        if b <= a:
+            raise ValueError(f"Строка {n}: конец ({fmt_time(b)}) должен быть позже начала ({fmt_time(a)})")
+        out.append((a, b))
+    return out
+
+
+def _chunk(start: float, end: float, L: float, min_tail: float):
+    segs = []
+    t = start
+    while end - t > 0.05:
+        ln = min(L, end - t)
+        segs.append([t, ln])
+        t += ln
+    if len(segs) > 1 and segs[-1][1] < float(min_tail):
+        tail = segs.pop()
+        segs[-1][1] += tail[1]
+    return segs
+
+
 def plan_segments(duration: float, s: Settings):
     """Список (начало, длина) в секундах исходного видео."""
+    if s.split_mode == "ranges":
+        segs = []
+        for a, b in parse_ranges(s.ranges):
+            a, b = max(0.0, a), min(float(duration), b)
+            if b - a < 0.5:
+                continue
+            if s.ranges_split:
+                segs += _chunk(a, b, max(1.0, float(s.seg_seconds)), s.min_tail)
+            else:
+                segs.append([a, b - a])
+        if not segs:
+            raise ValueError(
+                f"Ни один таймкод не попадает в видео (его длина {fmt_time(duration)}) "
+                "или таймкоды не заданы"
+            )
+        return [(round(a, 3), round(b, 3)) for a, b in segs]
+
     start = max(0.0, float(s.skip_start))
     end = float(duration) - max(0.0, float(s.skip_end))
     if end - start < 1.0:
@@ -28,15 +83,7 @@ def plan_segments(duration: float, s: Settings):
         ln = total / n
         segs = [[start + i * ln, ln] for i in range(n)]
     elif s.split_mode == "length":
-        L = max(1.0, float(s.seg_seconds))
-        t = start
-        while end - t > 0.05:
-            ln = min(L, end - t)
-            segs.append([t, ln])
-            t += ln
-        if len(segs) > 1 and segs[-1][1] < float(s.min_tail):
-            tail = segs.pop()
-            segs[-1][1] += tail[1]
+        segs = _chunk(start, end, max(1.0, float(s.seg_seconds)), s.min_tail)
     else:  # both: N отрывков по L секунд
         n = max(1, int(s.parts))
         L = max(1.0, float(s.seg_seconds))

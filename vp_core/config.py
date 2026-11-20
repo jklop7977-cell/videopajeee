@@ -37,10 +37,12 @@ class Banner:
 @dataclass
 class Settings:
     # --- нарезка ---
-    split_mode: str = "length"  # parts | length | both
+    split_mode: str = "length"  # parts | length | both | ranges
     parts: int = 5
     seg_seconds: float = 60.0
     both_spread: bool = False   # для режима both: раскидать отрывки по всему видео
+    ranges: str = ""            # для режима ranges: строки вида "1:20 - 2:05"
+    ranges_split: bool = False  # для режима ranges: длинные куски дорезать по seg_seconds
     skip_start: float = 0.0
     skip_end: float = 0.0
     min_tail: float = 10.0      # хвост короче этого приклеивается к предыдущему отрывку
