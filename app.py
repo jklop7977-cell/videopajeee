@@ -95,24 +95,45 @@ def run_browser(api: Api):
 
 
 # ------------------------------------------------------------------ окно
-def run_window(api: Api) -> bool:
+WEBVIEW2_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+
+
+def run_window(api: Api, selftest=False):
+    """Открывает окно программы. Возвращает None при успехе или текст ошибки."""
     try:
         import webview
-    except Exception:  # noqa: BLE001
-        return False
+    except Exception as e:  # noqa: BLE001
+        return f"не найден модуль окна (pywebview): {e}"
+    result = {"ok": False}
     try:
         window = webview.create_window(
             APP_NAME, url=os.path.join(UI_DIR, "index.html"), js_api=api,
             width=1360, height=880, min_size=(1100, 700), background_color="#121316",
-            confirm_close=True, text_select=True,
+            confirm_close=not selftest, text_select=True,
         )
         api._window = window
+
+        def check():
+            # самопроверка для сборки: окно открылось, интерфейс загрузился и поговорил с Python
+            for _ in range(80):
+                time.sleep(0.5)
+                try:
+                    r = window.evaluate_js("document.querySelectorAll('#rows .row').length > 0 ? document.title : ''")
+                except Exception:  # noqa: BLE001
+                    r = ""
+                if r == APP_NAME:
+                    result["ok"] = True
+                    break
+            window.destroy()
+
         kw = {
             "debug": bool(os.environ.get("SLOP_DEBUG")),
             "localization": {"global.quitConfirmation": "Закрыть SlopMaker? Незаконченная нарезка и публикации остановятся.",
                              "global.ok": "Закрыть", "global.cancel": "Отмена"},
             "icon": resource("assets", "icon.png"),
         }
+        if selftest:
+            kw["func"] = check
         if sys.platform == "win32":
             kw["gui"] = "edgechromium"  # только современный движок Edge (WebView2), без старого IE
         try:
@@ -121,10 +142,28 @@ def run_window(api: Api) -> bool:
             kw.pop("icon", None)
             webview.start(**kw)
     except Exception as e:  # noqa: BLE001
-        print("Окно не открылось:", e, flush=True)
         api._window = None
-        return False
-    return True
+        return str(e) or type(e).__name__
+    if selftest and not result["ok"]:
+        return "интерфейс не загрузился в окне"
+    return None
+
+
+def ask_after_window_error(err: str) -> str:
+    """Окно не открылось: на Windows спрашиваем, что делать. Возвращает 'install' | 'browser' | 'quit'."""
+    if sys.platform != "win32":
+        return "browser"
+    import ctypes
+
+    text = ("Не удалось открыть окно SlopMaker.\n\n"
+            "Скорее всего, на компьютере нет Microsoft Edge WebView2 Runtime — это бесплатный компонент Windows, "
+            "на котором работает окно программы.\n\n"
+            "Да — открыть страницу загрузки WebView2 (установите и запустите SlopMaker снова).\n"
+            "Нет — пока открыть SlopMaker в браузере.\n"
+            "Отмена — выйти.\n\n"
+            f"Подробности: {err}")
+    r = ctypes.windll.user32.MessageBoxW(0, text, APP_NAME, 0x03 | 0x30)  # Да/Нет/Отмена + значок «внимание»
+    return {6: "install", 7: "browser"}.get(r, "quit")
 
 
 def main():
@@ -135,12 +174,27 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SlopMaker.App")
         except Exception:  # noqa: BLE001
             pass
+    selftest = os.environ.get("SLOP_SELFTEST") == "1"
+    if selftest:
+        threading.Timer(120, lambda: os._exit(5)).start()  # страховка от зависания
     from vp_core.ffmpeg_utils import ffmpeg_path
 
     threading.Thread(target=lambda: _safe(ffmpeg_path), daemon=True).start()
     api = Api()
-    if "--browser" in sys.argv or not run_window(api):
+    if "--browser" in sys.argv:
         run_browser(api)
+    else:
+        err = run_window(api, selftest)
+        if selftest:
+            print("SELFTEST", "OK" if err is None else f"FAIL: {err}", flush=True)
+            os._exit(0 if err is None else 4)
+        if err is not None:
+            print("Окно не открылось:", err, flush=True)
+            choice = ask_after_window_error(err)
+            if choice == "install":
+                webbrowser.open(WEBVIEW2_URL)
+            elif choice == "browser":
+                run_browser(api)
     api._shutdown()
     os._exit(0)
 

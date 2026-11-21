@@ -7,6 +7,8 @@ on:
 jobs:
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,3 +27,22 @@ jobs:
         with:
           name: SlopMaker-windows
           path: dist/SlopMaker.exe
+
+      - name: Проверка — окно программы открывается
+        timeout-minutes: 5
+        run: |
+          $env:SLOP_SELFTEST = "1"
+          $p = Start-Process -FilePath "dist\SlopMaker.exe" -PassThru -Wait
+          Write-Host "Код выхода: $($p.ExitCode) (0 — окно открылось и интерфейс загрузился)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Выложить в Releases
+        if: github.ref == 'refs/heads/claude/kind-albattani-4257te' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest dist/SlopMaker.exe --target "$GITHUB_SHA" --latest \
+            --title "SlopMaker — последняя сборка" \
+            --notes "Скачайте SlopMaker.exe и запустите. Установка не нужна. Собрано из ${GITHUB_SHA::7}."
