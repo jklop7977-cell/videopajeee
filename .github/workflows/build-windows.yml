@@ -28,12 +28,23 @@ jobs:
           name: SlopMaker-windows
           path: dist/SlopMaker.exe
 
-      - name: Проверка — окно программы открывается
+      - name: Проверка — окно открывается из исходников
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          $env:SLOP_SELFTEST = "1"
+          $p = Start-Process -FilePath "python" -ArgumentList "app.py" -PassThru -Wait
+          Write-Host "Код выхода (исходники): $($p.ExitCode)"
+          Get-Content "$env:APPDATA\SlopMaker\slopmaker.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Проверка — окно открывается из SlopMaker.exe
         timeout-minutes: 5
         run: |
           $env:SLOP_SELFTEST = "1"
           $p = Start-Process -FilePath "dist\SlopMaker.exe" -PassThru -Wait
-          Write-Host "Код выхода: $($p.ExitCode) (0 — окно открылось и интерфейс загрузился)"
+          Write-Host "Код выхода (exe): $($p.ExitCode) (0 — окно открылось и интерфейс загрузился)"
+          Get-Content "$env:APPDATA\SlopMaker\slopmaker.log" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Выложить в Releases

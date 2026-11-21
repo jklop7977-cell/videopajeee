@@ -130,8 +130,9 @@ def run_window(api: Api, selftest=False):
             "debug": bool(os.environ.get("SLOP_DEBUG")),
             "localization": {"global.quitConfirmation": "Закрыть SlopMaker? Незаконченная нарезка и публикации остановятся.",
                              "global.ok": "Закрыть", "global.cancel": "Отмена"},
-            "icon": resource("assets", "icon.png"),
         }
+        if sys.platform != "win32":
+            kw["icon"] = resource("assets", "icon.png")  # на Windows иконка берётся из самого .exe
         if selftest:
             kw["func"] = check
         if sys.platform == "win32":
@@ -166,7 +167,31 @@ def ask_after_window_error(err: str) -> str:
     return {6: "install", 7: "browser"}.get(r, "quit")
 
 
+def setup_log():
+    """Журнал запуска в папке настроек: slopmaker.log (помогает понять, почему окно не открылось)."""
+    import faulthandler
+    import logging
+
+    from vp_core.config import app_dir
+
+    path = os.path.join(app_dir(), "slopmaker.log")
+    try:
+        f = open(path, "w", encoding="utf-8", buffering=1)  # noqa: SIM115
+    except OSError:
+        return
+    faulthandler.enable(f)
+    logging.basicConfig(stream=f, level=logging.DEBUG if os.environ.get("SLOP_DEBUG") else logging.INFO,
+                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    if sys.stderr is None:
+        sys.stderr = f
+    if sys.stdout is None:
+        sys.stdout = f
+    logging.getLogger("slopmaker").info("запуск: python %s, frozen=%s", sys.version.split()[0],
+                                        getattr(sys, "frozen", False))
+
+
 def main():
+    setup_log()
     if sys.platform == "win32":
         try:
             import ctypes
@@ -187,9 +212,14 @@ def main():
         err = run_window(api, selftest)
         if selftest:
             print("SELFTEST", "OK" if err is None else f"FAIL: {err}", flush=True)
+            import logging
+
+            logging.getLogger("slopmaker").info("SELFTEST %s", "OK" if err is None else f"FAIL: {err}")
             os._exit(0 if err is None else 4)
         if err is not None:
-            print("Окно не открылось:", err, flush=True)
+            import logging
+
+            logging.getLogger("slopmaker").error("Окно не открылось: %s", err)
             choice = ask_after_window_error(err)
             if choice == "install":
                 webbrowser.open(WEBVIEW2_URL)
