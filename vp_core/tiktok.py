@@ -52,7 +52,7 @@ def redirect_uri(port: int) -> str:
 
 # ------------------------------------------------------------------ HTTP
 def _request(method, url, *, token=None, json_body=None, form=None, data=None, headers=None, timeout=60):
-    h = {"User-Agent": "VideoPajeee/1.0"}
+    h = {"User-Agent": "SlopMaker/1.0"}
     h.update(headers or {})
     body = None
     if token:
@@ -206,7 +206,7 @@ def login(client_key: str, client_secret: str, port: int = 8765, timeout: float 
             q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
             result.update(q)
             ok = "code" in q and q.get("state") == state
-            text = ("Готово! Аккаунт подключён — вернитесь в программу VideoPajeee."
+            text = ("Готово! Аккаунт подключён — вернитесь в программу SlopMaker."
                     if ok else "Вход не выполнен: " + (q.get("error_description") or q.get("error") or "нет кода"))
             html = (f"<html><meta charset='utf-8'><body style='font-family:sans-serif;background:#111;"
                     f"color:#eee;display:flex;height:90vh;align-items:center;justify-content:center'>"

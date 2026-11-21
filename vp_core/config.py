@@ -4,7 +4,8 @@ import os
 import sys
 from dataclasses import asdict, dataclass, field, fields
 
-APP_NAME = "VideoPajeee"
+APP_NAME = "SlopMaker"
+OLD_APP_NAME = "VideoPajeee"
 
 
 def app_dir() -> str:
@@ -15,7 +16,19 @@ def app_dir() -> str:
     else:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     d = os.path.join(base, APP_NAME)
-    os.makedirs(d, exist_ok=True)
+    if not os.path.isdir(d):
+        os.makedirs(d, exist_ok=True)
+        # перенос настроек и аккаунтов со старого названия программы
+        old = os.path.join(base, OLD_APP_NAME)
+        for name in ("settings.json", "tiktok_accounts.json"):
+            src = os.path.join(old, name)
+            if os.path.isfile(src):
+                try:
+                    import shutil
+
+                    shutil.copy2(src, os.path.join(d, name))
+                except OSError:
+                    pass
     return d
 
 

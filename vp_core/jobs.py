@@ -8,10 +8,11 @@ import time
 
 from .config import Settings
 from .downloader import download
-from .ffmpeg_utils import Cancelled, probe, run_ffmpeg
+from .ffmpeg_utils import Cancelled, make_thumb, probe, run_ffmpeg
 from .render import FillerPicker, banners_for_clip, build_clip_args, plan_segments
 
 _ids = itertools.count(1)
+_YT_ID = re.compile(r"(?:v=|youtu\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})")
 
 QUEUED, RUNNING, DONE, FAILED, CANCELLED = "В очереди", "В работе", "Готово", "Ошибка", "Отменено"
 
@@ -42,6 +43,10 @@ class Job:
         self.id = next(_ids)
         self.source = source.strip()
         self.is_url = self.source.lower().startswith(("http://", "https://", "www.", "youtu"))
+        m = _YT_ID.search(self.source) if self.is_url else None
+        self.thumb = f"https://i.ytimg.com/vi/{m.group(1)}/mqdefault.jpg" if m else ""
+        self.duration = 0.0
+        self.phase = ""  # download | probe | cut
         self.settings = copy.deepcopy(settings)
         self.title = self.source if self.is_url else os.path.basename(self.source)
         self.state = QUEUED
@@ -66,6 +71,7 @@ class Job:
         try:
             # 1. источник
             if self.is_url:
+                self.phase = "download"
                 self.detail = "Скачивание…"
                 src_dir = os.path.join(s.output_dir, "_исходники")
 
@@ -85,8 +91,12 @@ class Job:
                 base_prog = 0.0
 
             # 2. анализ
+            self.phase = "probe"
             self.detail = "Анализ…"
             info = probe(path)
+            self.duration = info["duration"]
+            if not self.thumb:
+                self.thumb = make_thumb(path, min(info["duration"] * 0.2, 30))
             if not info["has_video"] or info["duration"] <= 0:
                 raise RuntimeError("Не удалось прочитать видео (нет видеодорожки или длительности)")
             segs = plan_segments(info["duration"], s)
@@ -105,6 +115,7 @@ class Job:
             short = safe_name(self.title, 40)
 
             # 3. отрывки
+            self.phase = "cut"
             span = 1.0 - base_prog
             for i, (cs, cl) in enumerate(segs):
                 if self.cancel_event.is_set():
@@ -200,6 +211,11 @@ class JobManager:
             if job.state == QUEUED and job.thread is None:
                 job.state = CANCELLED
         self.pump()
+
+    def remove(self, job: Job):
+        with self._lock:
+            if job.finished and job in self.jobs:
+                self.jobs.remove(job)
 
     def clear_finished(self):
         with self._lock:

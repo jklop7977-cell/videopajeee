@@ -99,6 +99,11 @@ class UploadManager:
                     n = UploadTask(t.path, acc, t.caption)
                     self.tasks[self.tasks.index(t)] = n
 
+    def remove(self, t: UploadTask):
+        with self.lock:
+            if t.finished and t in self.tasks:
+                self.tasks.remove(t)
+
     def clear_finished(self):
         with self.lock:
             self.tasks = [t for t in self.tasks if not t.finished]

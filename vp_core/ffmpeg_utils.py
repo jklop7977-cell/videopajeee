@@ -91,6 +91,31 @@ def probe(path: str) -> dict:
     return info
 
 
+def make_thumb(path: str, at: float = 0.0) -> str:
+    """Кадр из видео как data:image/jpeg;base64 (для превью в очереди). Пустая строка при ошибке."""
+    import base64
+    import tempfile
+
+    fd, out = tempfile.mkstemp(suffix=".jpg")
+    os.close(fd)
+    try:
+        subprocess.run(
+            [ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0.0, at):.2f}",
+             "-i", path, "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "5", out],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, **popen_kwargs(),
+        )
+        with open(out, "rb") as f:
+            data = f.read()
+        return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii") if data else ""
+    except Exception:  # noqa: BLE001
+        return ""
+    finally:
+        try:
+            os.remove(out)
+        except OSError:
+            pass
+
+
 def run_ffmpeg(args, total_seconds, on_progress=None, cancel_event=None):
     """Запускает ffmpeg; on_progress(доля 0..1). Бросает RuntimeError с хвостом лога при ошибке."""
     cmd = [ffmpeg_path()] + list(args[1:] if args and args[0] == "ffmpeg" else args)

@@ -1,0 +1,432 @@
+"""Мост между интерфейсом (HTML) и ядром: все действия, которые может вызвать окно."""
+from __future__ import annotations
+
+import copy
+import os
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import asdict, fields
+
+from . import tiktok
+from .config import Banner, Settings, fmt_time, load_settings, parse_time, save_settings
+from .jobs import CANCELLED, DONE, FAILED, QUEUED, RUNNING, JobManager
+from .render import BANNER_EXT, VIDEO_EXT, FillerPicker, clip_count_preview, parse_ranges
+from .uploads import UploadManager, title_part_from_file
+from .uploads import CANCELLED as U_CANCELLED
+from .uploads import DONE as U_DONE
+from .uploads import FAILED as U_FAILED
+from .uploads import RUNNING as U_RUNNING
+from .uploads import WAITING as U_WAITING
+
+TIME_FIELDS = {"seg_seconds", "skip_start", "skip_end", "min_tail"}
+
+_JOB_KEY = {QUEUED: "queued", DONE: "done", FAILED: "failed", CANCELLED: "cancelled"}
+_PHASE = {"download": ("download", "Скачивание"), "probe": ("download", "Анализ"), "cut": ("cut", "Нарезка")}
+_UP_KEY = {U_RUNNING: "upload", U_DONE: "done", U_FAILED: "failed", U_CANCELLED: "cancelled", U_WAITING: "wait"}
+
+
+def open_path(path):
+    if not path or not os.path.exists(path):
+        return False
+    if sys.platform == "win32":
+        os.startfile(path)  # noqa: S606
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    else:
+        subprocess.Popen(["xdg-open", path])
+    return True
+
+
+def settings_to_dict(s: Settings) -> dict:
+    d = asdict(s)
+    d["banners"] = [asdict(b) if isinstance(b, Banner) else dict(b) for b in s.banners]
+    return d
+
+
+def settings_from_dict(d: dict, base: Settings) -> Settings:
+    s = copy.deepcopy(base)
+    for f in fields(Settings):
+        if f.name not in d:
+            continue
+        v, cur = d[f.name], getattr(s, f.name)
+        try:
+            if f.name in TIME_FIELDS:
+                v = parse_time(v)
+            elif f.name == "banners":
+                v = [Banner(path=str(b.get("path", "")), start=parse_time(b.get("start", 0)),
+                            duration=parse_time(b.get("duration", 3)), position=str(b.get("position", "seam")),
+                            width_pct=int(float(b.get("width_pct", 80)))) for b in (v or [])]
+            elif isinstance(cur, bool):
+                v = bool(v)
+            elif isinstance(cur, int):
+                v = int(float(str(v).replace(",", ".")))
+            elif isinstance(cur, float):
+                v = float(str(v).replace(",", "."))
+            else:
+                v = "" if v is None else str(v)
+        except (TypeError, ValueError):
+            raise ValueError(_FIELD_NAMES.get(f.name, f.name) + ": непонятное значение") from None
+        setattr(s, f.name, v)
+    s.main_ratio = max(30, min(70, s.main_ratio))
+    s.parallel = max(1, min(16, s.parallel))
+    s.tt_interval = max(0.0, s.tt_interval)
+    if s.split_mode in ("parts", "both") and s.parts < 1:
+        raise ValueError("Количество частей должно быть от 1")
+    if s.split_mode in ("length", "both", "ranges") and s.seg_seconds < 1:
+        raise ValueError("Длительность отрывка — хотя бы 1 секунда")
+    if s.split_mode == "ranges":
+        parse_ranges(s.ranges)  # бросит понятную ошибку
+    return s
+
+
+_FIELD_NAMES = {"seg_seconds": "Длительность отрывка", "parts": "Количество частей", "skip_start": "Пропуск в начале",
+                "skip_end": "Пропуск в конце", "min_tail": "Короткий хвост", "parallel": "Одновременно",
+                "tt_interval": "Пауза между постами", "tt_port": "Порт"}
+
+
+class Api:
+    """Методы без «_» вызываются из окна (pywebview js_api или локальный HTTP-мост)."""
+
+    def __init__(self):
+        self._window = None
+        self._settings = load_settings()
+        self._log_lines: list[str] = []
+        self._log_lock = threading.Lock()
+        self._manager = JobManager(log=self._log, parallel=self._settings.parallel, on_done=self._on_job_done)
+        self._store = tiktok.AccountStore()
+        self._uploads = UploadManager(self._store, self._tt_creds, log=self._log)
+        self._login: dict = {"state": "idle"}
+        self._login_cancel = threading.Event()
+        self.last_ping = 0.0
+
+    # ------------------------------------------------------------ служебное
+    def _log(self, msg):
+        with self._log_lock:
+            self._log_lines.append(time.strftime("%H:%M:%S  ") + str(msg))
+            if len(self._log_lines) > 2000:
+                del self._log_lines[:500]
+
+    def _tt_creds(self):
+        s = self._settings
+        return s.tt_client_key, s.tt_client_secret, s.tt_interval
+
+    def _dialog(self, kind, title="", multiple=False, types=None, directory=""):
+        """Системный диалог выбора файлов/папки: pywebview, а без окна — tkinter."""
+        if self._window is not None:
+            import webview
+
+            fd = getattr(webview, "FileDialog", None)
+            dtype = {"open": getattr(fd, "OPEN", None) if fd else None,
+                     "folder": getattr(fd, "FOLDER", None) if fd else None}[kind]
+            if dtype is None:
+                dtype = webview.OPEN_DIALOG if kind == "open" else webview.FOLDER_DIALOG
+            kw = {"allow_multiple": multiple, "directory": directory or ""}
+            if types:
+                kw["file_types"] = types
+            res = self._window.create_file_dialog(dtype, **kw)
+            if not res:
+                return [] if multiple else ""
+            res = list(res) if isinstance(res, (list, tuple)) else [res]
+            return res if multiple else res[0]
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+            if kind == "folder":
+                r = filedialog.askdirectory(title=title, initialdir=directory or None)
+            elif multiple:
+                r = list(filedialog.askopenfilenames(title=title))
+            else:
+                r = filedialog.askopenfilename(title=title)
+            root.destroy()
+            return r or ([] if multiple else "")
+        except Exception:  # noqa: BLE001
+            return [] if multiple else ""
+
+    @staticmethod
+    def _types(label, exts):
+        return (f"{label} ({';'.join('*' + e for e in sorted(exts))})", "Все файлы (*.*)")
+
+    def _preview(self, s: Settings) -> str:
+        try:
+            if s.split_mode == "ranges":
+                rngs = parse_ranges(s.ranges)
+                if not rngs:
+                    return "Впишите таймкоды: каждая строка отдельный ролик, например 1:20 - 2:05"
+                txt = ", ".join(f"{fmt_time(a)}–{fmt_time(b)}" for a, b in rngs[:4])
+                more = f" и ещё {len(rngs) - 4}" if len(rngs) > 4 else ""
+                extra = f" → после дорезки {clip_count_preview(10 ** 7, s)}" if s.ranges_split else ""
+                return f"Кусков: {len(rngs)} · {txt}{more}{extra}"
+            return "  ·  ".join(f"{m} мин → {clip_count_preview(m * 60, s)}" for m in (1, 10, 30))
+        except ValueError as e:
+            return str(e)
+
+    def _on_job_done(self, job):
+        s = job.settings
+        if not s.tt_auto or not job.files:
+            return
+        accounts = self._store.enabled()
+        if not accounts:
+            self._log(f"[{job.id}] Автопубликация пропущена: нет включённых аккаунтов TikTok")
+            return
+        added = self._uploads.enqueue_files(job.files, accounts, s.tt_distribution, s.tt_caption,
+                                            s.tt_hashtags, total=len(job.files), title=job.title)
+        self._log(f"[{job.id}] В очередь TikTok добавлено публикаций: {len(added)}")
+
+    @staticmethod
+    def _mode_label(s: Settings) -> str:
+        secs = fmt_time(s.seg_seconds) if s.seg_seconds >= 60 else f"{s.seg_seconds:g} сек"
+        return {"length": f"по {secs}", "parts": f"{s.parts} частей", "both": f"{s.parts} × {secs}",
+                "ranges": "свои моменты"}.get(s.split_mode, "")
+
+    # ------------------------------------------------------------ настройки
+    def init(self):
+        return {"settings": settings_to_dict(self._settings), "preview": self._preview(self._settings),
+                "fillers": self.filler_count(self._settings.filler_dir), "redirect": tiktok.redirect_uri(self._settings.tt_port),
+                "platform": sys.platform}
+
+    def save_settings(self, d):
+        try:
+            s = settings_from_dict(d or {}, self._settings)
+        except ValueError as e:
+            return {"ok": False, "error": str(e), "preview": str(e)}
+        self._settings = s
+        save_settings(s)
+        self._manager.set_parallel(s.parallel)
+        return {"ok": True, "preview": self._preview(s), "fillers": self.filler_count(s.filler_dir),
+                "redirect": tiktok.redirect_uri(s.tt_port)}
+
+    def filler_count(self, folder):
+        if not folder or not os.path.isdir(folder):
+            return -1
+        return len(FillerPicker(folder))
+
+    def pick_folder(self, current=""):
+        return self._dialog("folder", "Выберите папку", directory=current or "")
+
+    def pick_banner(self):
+        return self._dialog("open", "Выберите баннер", types=self._types("Картинки и видео", BANNER_EXT))
+
+    def open_path(self, path):
+        if path and not os.path.exists(path):
+            try:
+                os.makedirs(path, exist_ok=True)
+            except OSError:
+                return False
+        return open_path(path)
+
+    # ------------------------------------------------------------ нарезка
+    def _validate(self, s: Settings):
+        warnings = []
+        if not s.output_dir:
+            return "Укажите папку для сохранения (справа → Сохранение)", warnings
+        if s.filler_enabled:
+            if not s.filler_dir or not os.path.isdir(s.filler_dir):
+                return "Выберите папку со сдвг-видео (справа → Сдвг-видео) или выключите их", warnings
+            if not len(FillerPicker(s.filler_dir)):
+                return "В папке со сдвг-видео нет видеофайлов", warnings
+        missing = [os.path.basename(b.path) or "без файла" for b in s.banner_objs() if not os.path.isfile(b.path)]
+        if missing:
+            warnings.append("Баннеры без файла пропущены: " + ", ".join(missing))
+        if s.tt_auto and not self._store.enabled():
+            warnings.append("Автопубликация включена, но нет включённых аккаунтов TikTok")
+        return None, warnings
+
+    def _add(self, sources):
+        s = self._settings
+        err, warnings = self._validate(s)
+        if err:
+            return {"ok": False, "error": err}
+        for src in sources:
+            self._manager.add(src, s)
+        return {"ok": True, "added": len(sources), "warnings": warnings}
+
+    def add_sources(self, text):
+        sources = []
+        for ln in (x.strip().strip('"') for x in str(text or "").splitlines()):
+            if not ln:
+                continue
+            if os.path.isfile(ln):
+                sources.append(ln)
+                continue
+            for part in ln.split():
+                if part.lower().startswith(("http", "www.", "youtu")) or os.path.isfile(part):
+                    sources.append(part)
+        if not sources:
+            return {"ok": False, "error": "Вставьте ссылки на YouTube, по одной на строку"}
+        return self._add(sources)
+
+    def pick_videos(self):
+        files = self._dialog("open", "Выберите видео", multiple=True, types=self._types("Видео", VIDEO_EXT))
+        if not files:
+            return {"ok": False, "error": ""}
+        return self._add(files)
+
+    def _job(self, job_id):
+        return next((j for j in self._manager.jobs if j.id == int(job_id)), None)
+
+    def job_action(self, job_id, action):
+        j = self._job(job_id)
+        if not j:
+            return False
+        if action == "cancel":
+            self._manager.cancel(j)
+        elif action == "retry":
+            self._manager.retry(j)
+        elif action == "remove":
+            self._manager.remove(j)
+        elif action == "open":
+            return self.open_path(j.out_dir or self._settings.output_dir)
+        elif action == "error":
+            return j.error
+        return True
+
+    def clear_finished(self):
+        self._manager.clear_finished()
+        self._uploads.clear_finished()
+        return True
+
+    # ------------------------------------------------------------ состояние для окна
+    def state(self, log_from=0):
+        self.last_ping = time.time()
+        jobs = []
+        for j in list(self._manager.jobs):
+            if j.state == RUNNING:
+                key, label = _PHASE.get(j.phase, ("download", "В работе"))
+            else:
+                key, label = _JOB_KEY.get(j.state, "queued"), j.state
+            jobs.append({
+                "id": j.id, "title": j.title, "key": key, "label": label, "detail": j.detail,
+                "progress": round(j.progress, 4), "done": j.clips_done, "total": j.clips_total,
+                "thumb": j.thumb, "duration": fmt_time(j.duration) if j.duration else "",
+                "mode": self._mode_label(j.settings), "hasError": bool(j.error), "outDir": j.out_dir,
+            })
+        ups = []
+        for t in list(self._uploads.tasks):
+            ups.append({"id": t.id, "file": os.path.basename(t.path), "account": t.account_title,
+                        "key": _UP_KEY.get(t.state, "queued"), "label": t.state, "detail": t.detail,
+                        "progress": round(t.progress, 4), "hasError": bool(t.error)})
+        with self._log_lock:
+            start = max(0, min(int(log_from or 0), len(self._log_lines)))
+            lines, total = self._log_lines[start:], len(self._log_lines)
+        return {"jobs": jobs, "uploads": ups, "log": lines, "logTotal": total,
+                "accounts": self.tt_accounts(), "login": dict(self._login)}
+
+    # ------------------------------------------------------------ TikTok
+    def tt_accounts(self):
+        out = []
+        for a in self._store.accounts:
+            d = asdict(a)
+            for k in ("access_token", "refresh_token"):
+                d.pop(k, None)
+            d["title"] = a.title
+            out.append(d)
+        return out
+
+    def tt_account_update(self, open_id, d):
+        a = self._store.get(open_id)
+        if not a:
+            return False
+        for k in ("enabled", "mode", "privacy", "extra_tags", "disable_comment", "disable_duet", "disable_stitch"):
+            if k in d:
+                setattr(a, k, type(getattr(a, k))(d[k]))
+        self._store.save()
+        return True
+
+    def tt_account_remove(self, open_id):
+        self._store.remove(open_id)
+        return True
+
+    def tt_account_check(self, open_id):
+        a = self._store.get(open_id)
+        if not a:
+            return {"ok": False, "error": "Аккаунт не найден"}
+        try:
+            key, secret, _ = self._tt_creds()
+            if tiktok.refresh_if_needed(a, key, secret):
+                self._store.save()
+            ci = tiktok.creator_info(a)
+            return {"ok": True, "username": ci.get("creator_username", ""),
+                    "privacy": ci.get("privacy_level_options") or [],
+                    "maxSec": ci.get("max_video_post_duration_sec")}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
+    def tt_login_start(self):
+        s = self._settings
+        if not (s.tt_client_key and s.tt_client_secret):
+            return {"ok": False, "error": "Сначала укажите ключи API (Client key и Client secret)"}
+        if self._login.get("state") == "waiting":
+            return {"ok": True}
+        self._login_cancel = threading.Event()
+        self._login = {"state": "waiting"}
+        cancel = self._login_cancel
+
+        def work():
+            try:
+                acc = tiktok.login(s.tt_client_key, s.tt_client_secret, s.tt_port, cancel_event=cancel)
+                self._store.upsert(acc)
+                self._log(f"[TikTok] Подключён аккаунт: {acc.title}")
+                self._login = {"state": "done", "title": acc.title}
+            except Exception as e:  # noqa: BLE001
+                self._login = {"state": "cancelled" if cancel.is_set() else "error", "error": str(e)}
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True}
+
+    def tt_login_cancel(self):
+        self._login_cancel.set()
+        return True
+
+    def tt_upload_files(self):
+        accounts = self._store.enabled()
+        if not accounts:
+            return {"ok": False, "error": "Сначала подключите и включите хотя бы один аккаунт"}
+        files = self._dialog("open", "Какие ролики выложить", multiple=True,
+                             types=self._types("Видео", VIDEO_EXT), directory=self._settings.output_dir)
+        if not files:
+            return {"ok": False, "error": ""}
+        s = self._settings
+        files = sorted(files, key=title_part_from_file)
+        added = self._uploads.enqueue_files(files, accounts, s.tt_distribution, s.tt_caption, s.tt_hashtags)
+        self._log(f"[TikTok] В очередь добавлено публикаций: {len(added)}")
+        return {"ok": True, "added": len(added)}
+
+    def upload_action(self, task_id, action):
+        t = next((x for x in self._uploads.tasks if x.id == int(task_id)), None)
+        if not t:
+            return False
+        if action == "cancel":
+            self._uploads.cancel(t)
+        elif action == "retry":
+            self._uploads.retry(t)
+        elif action == "remove":
+            self._uploads.remove(t)
+        elif action == "error":
+            return f"Подпись: {t.caption}" + (f"\n\nОшибка: {t.error}" if t.error else "")
+        return True
+
+    def caption_example(self, template, tags):
+        return tiktok.build_caption(template or "", "Название видео", 3, 12, tags or "")
+
+    # ------------------------------------------------------------ выход
+    def _busy(self):
+        return any(j.state in (RUNNING, QUEUED) for j in self._manager.jobs) or \
+            any(not t.finished for t in self._uploads.tasks)
+
+    def _shutdown(self):
+        for j in list(self._manager.jobs):
+            if not j.finished:
+                self._manager.cancel(j)
+        for t in list(self._uploads.tasks):
+            if not t.finished:
+                self._uploads.cancel(t)
+        self._login_cancel.set()
+        deadline = time.time() + 5
+        while time.time() < deadline and any(j.thread and j.thread.is_alive() for j in self._manager.jobs):
+            time.sleep(0.1)

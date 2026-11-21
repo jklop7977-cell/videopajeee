@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SlopMaker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<link rel="stylesheet" href="style.css">
+<!--BRIDGE-->
+</head>
+<body>
+<div class="app">
+
+<nav class="rail" aria-label="Разделы">
+  <div class="logo" title="SlopMaker">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M4 12h16"/></svg>
+  </div>
+  <button class="rail-btn active" data-page="cut" aria-label="Нарезка" title="Нарезка">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg>
+    <span class="badge" id="badge-cut" hidden></span>
+  </button>
+  <button class="rail-btn" data-page="publish" aria-label="Публикация в TikTok" title="Публикация в TikTok">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>
+    <span class="badge" id="badge-publish" hidden></span>
+  </button>
+  <button class="rail-btn" data-page="log" aria-label="Журнал" title="Журнал">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+  </button>
+</nav>
+
+<main class="main">
+
+  <!-- ============ НАРЕЗКА ============ -->
+  <section class="page" id="page-cut">
+    <header class="page-head">
+      <h1>Нарезка</h1>
+      <span class="stats" id="cut-stats"></span>
+    </header>
+
+    <div class="url-row">
+      <label for="urls" class="sr">Ссылки на YouTube</label>
+      <textarea id="urls" rows="1" spellcheck="false" placeholder="Вставьте ссылку на YouTube (можно несколько, по одной на строку)"></textarea>
+      <button class="btn ghost" id="btn-files" title="Выбрать видео с компьютера">Файлы…</button>
+      <button class="btn accent big" id="btn-cut">Нарезать</button>
+    </div>
+
+    <div class="mode-row">
+      <div class="seg" role="radiogroup" aria-label="Как резать">
+        <button data-seg="split_mode" data-v="length">По длительности</button>
+        <button data-seg="split_mode" data-v="parts">На части</button>
+        <button data-seg="split_mode" data-v="both">N × X сек</button>
+        <button data-seg="split_mode" data-v="ranges">Свои моменты</button>
+      </div>
+      <div class="mode-params" id="mode-params"></div>
+    </div>
+    <div class="ranges-box" id="ranges-box" hidden>
+      <label for="ranges" class="sr">Таймкоды</label>
+      <textarea id="ranges" data-k="ranges" rows="3" spellcheck="false" placeholder="Каждая строка — отдельный ролик:&#10;1:20 - 2:05&#10;с 10:00 до 11:30"></textarea>
+      <label class="check"><input type="checkbox" data-k="ranges_split"><span>Длинные куски дорезать по <b id="ranges-x"></b></span></label>
+    </div>
+    <div class="preview-line" id="preview-line"></div>
+
+    <div class="list-head">
+      <h2>Очередь</h2>
+      <button class="link" id="btn-clear">Убрать завершённые</button>
+    </div>
+    <div class="list" id="jobs"></div>
+    <div class="empty" id="jobs-empty">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M4 12h16"/></svg>
+      <div><b>Здесь появятся видео</b><br>Вставьте ссылку сверху и нажмите «Нарезать». Можно добавлять новые, пока идут старые.</div>
+    </div>
+  </section>
+
+  <!-- ============ ПУБЛИКАЦИЯ ============ -->
+  <section class="page" id="page-publish" hidden>
+    <header class="page-head">
+      <h1>Публикация в TikTok</h1>
+      <span class="stats" id="pub-stats"></span>
+    </header>
+
+    <div class="pub-grid">
+      <div class="card">
+        <div class="card-head">
+          <h2>Аккаунты</h2>
+          <div class="row-gap">
+            <button class="btn ghost small" id="btn-keys">Ключи API</button>
+            <button class="btn accent small" id="btn-connect">+ Подключить</button>
+          </div>
+        </div>
+        <div class="warn" id="keys-warn" hidden>Сначала укажите ключи своего приложения TikTok — кнопка «Ключи API». Это делается один раз.</div>
+        <div class="accounts" id="accounts"></div>
+        <div class="empty small" id="accounts-empty">Пока нет аккаунтов. Нажмите «+ Подключить» — откроется браузер со входом в TikTok.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Как выкладывать</h2></div>
+        <label class="switch-row"><span>Выкладывать нарезанные ролики автоматически</span><input type="checkbox" class="switch" data-k="tt_auto"></label>
+        <div class="field">
+          <span class="field-label">Раздача по аккаунтам</span>
+          <div class="seg small">
+            <button data-seg="tt_distribution" data-v="round">По очереди</button>
+            <button data-seg="tt_distribution" data-v="all">Каждый ролик во все</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="tt_caption">Подпись</label>
+          <input id="tt_caption" data-k="tt_caption" spellcheck="false">
+          <span class="hint">{title} — название · {part} — номер части · {total} — всего частей</span>
+        </div>
+        <div class="field">
+          <label class="field-label" for="tt_hashtags">Хэштеги</label>
+          <input id="tt_hashtags" data-k="tt_hashtags" spellcheck="false">
+        </div>
+        <div class="field inline">
+          <label class="field-label" for="tt_interval">Пауза между постами в одном аккаунте</label>
+          <div class="unit"><input id="tt_interval" data-k="tt_interval" class="num"><span>мин</span></div>
+        </div>
+        <div class="example" id="caption-example"></div>
+        <button class="btn accent wide" id="btn-upload-files">Выложить готовые ролики…</button>
+      </div>
+    </div>
+
+    <div class="list-head">
+      <h2>Очередь публикаций</h2>
+      <button class="link" id="btn-clear-up">Убрать завершённые</button>
+    </div>
+    <div class="list" id="uploads"></div>
+    <div class="empty small" id="uploads-empty">Пока ничего не публикуется.</div>
+  </section>
+
+  <!-- ============ ЖУРНАЛ ============ -->
+  <section class="page" id="page-log" hidden>
+    <header class="page-head"><h1>Журнал</h1></header>
+    <pre class="log" id="log"></pre>
+  </section>
+</main>
+
+<!-- ============ ПРАВАЯ ПАНЕЛЬ ============ -->
+<aside class="side" aria-label="Кадр и настройки">
+  <div class="side-body">
+    <div class="eyebrow">Кадр <span id="frame-size">1080 × 1920</span></div>
+    <div class="frame-wrap">
+      <div class="phone" id="phone"></div>
+      <div class="frame-facts" id="frame-facts"></div>
+    </div>
+    <div class="rows" id="rows"></div>
+  </div>
+
+  <div class="drawer" id="drawer" hidden>
+    <div class="drawer-head">
+      <button class="icon-btn" id="drawer-back" aria-label="Назад">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <h2 id="drawer-title"></h2>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </div>
+</aside>
+</div>
+
+<!-- модальное окно -->
+<div class="modal-bg" id="modal-bg" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <h2 id="modal-title"></h2>
+    <div id="modal-body"></div>
+    <div class="modal-foot" id="modal-foot"></div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
