@@ -100,7 +100,8 @@ def plan_segments(duration: float, s: Settings):
 
 
 def banners_for_clip(clip_start: float, clip_len: float, s: Settings):
-    """Баннеры, попадающие в отрывок: список (Banner, локальное_начало, длительность)."""
+    """Баннеры, попадающие в отрывок: список (Banner, локальное_начало, длительность, сдвиг_внутри_баннера).
+    Сдвиг нужен, когда отрывок начинается посреди видео-баннера (таймкоды по исходнику)."""
     out = []
     for b in s.banner_objs():
         if not b.path or not os.path.exists(b.path):
@@ -109,11 +110,73 @@ def banners_for_clip(clip_start: float, clip_len: float, s: Settings):
             a = max(b.start, clip_start)
             z = min(b.start + b.duration, clip_start + clip_len)
             if z - a > 0.05:
-                out.append((b, a - clip_start, z - a))
+                out.append((b, a - clip_start, z - a, a - b.start))
         else:
             if b.start < clip_len - 0.05:
-                out.append((b, b.start, min(b.duration, clip_len - b.start)))
+                out.append((b, b.start, min(b.duration, clip_len - b.start), 0.0))
     return out
+
+
+# ---------------------------------------------------------------- зелёный фон баннера
+_key_cache: dict = {}
+
+
+def detect_key_color(path: str) -> str:
+    """Цвет фона видео-баннера (#RRGGBB) по краям кадра — для хромакея."""
+    import statistics
+    import subprocess
+
+    from .ffmpeg_utils import ffmpeg_path, popen_kwargs
+
+    try:
+        key = (path, os.path.getmtime(path))
+    except OSError:
+        return "#00FF00"
+    if key in _key_cache:
+        return _key_cache[key]
+    n = 32
+    color = "#00FF00"
+    for at in ("0.5", "0"):
+        try:
+            p = subprocess.run(
+                [ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-ss", at, "-i", path, "-frames:v", "1",
+                 "-vf", f"scale={n}:{n}:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, **popen_kwargs())
+            raw = p.stdout
+        except Exception:  # noqa: BLE001
+            raw = b""
+        if len(raw) < n * n * 3:
+            continue
+        px = [raw[i:i + 3] for i in range(0, n * n * 3, 3)]
+        edge = [px[y * n + x] for y in range(n) for x in range(n) if x in (0, 1, n - 2, n - 1) or y in (0, 1, n - 2, n - 1)]
+        rgb = [int(statistics.median(c[i] for c in edge)) for i in range(3)]
+        color = "#{:02X}{:02X}{:02X}".format(*rgb)
+        break
+    _key_cache[key] = color
+    return color
+
+
+def _key_hex(b) -> str:
+    c = (b.key_color or "auto").strip()
+    if c.lower() == "auto" or not re.fullmatch(r"#?[0-9A-Fa-f]{6}", c):
+        c = detect_key_color(b.path)
+    return "0x" + c.lstrip("#").upper()
+
+
+def banner_has_audio(path: str) -> bool:
+    try:
+        return bool(probe(path)["has_audio"])
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _despill_type(hex_color: str) -> str | None:
+    r, g, b = (int(hex_color[2 + i:4 + i], 16) for i in (0, 2, 4))
+    if g > r and g >= b:
+        return "green"
+    if b > r and b > g:
+        return "blue"
+    return None
 
 
 # ---------------------------------------------------------------- сдвг-видео
@@ -214,38 +277,76 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
 
     cur = "base"
     margin = int(H * 0.04)
-    for k, (b, ls, ld) in enumerate(banners):
+    banner_audio = []  # (метка, начало, длительность)
+    ducks = []
+    for k, (b, ls, ld, boff) in enumerate(banners):
         ext = os.path.splitext(b.path)[1].lower()
+        is_video = ext not in IMAGE_EXT and ext != ".gif"
+        B = f"{ld:.3f}"
         if ext in IMAGE_EXT:
-            args += ["-loop", "1", "-framerate", str(fps), "-t", L, "-i", b.path]
+            args += ["-loop", "1", "-framerate", str(fps), "-t", B, "-i", b.path]
         elif ext == ".gif":
-            args += ["-ignore_loop", "0", "-t", L, "-i", b.path]
+            args += ["-ignore_loop", "0", "-t", B, "-i", b.path]
         else:
-            args += ["-stream_loop", "-1", "-t", L, "-i", b.path]
+            # видео-баннер играет один раз с начала (или с нужного места, если отрывок начался посреди него)
+            args += ["-ss", f"{boff:.3f}", "-t", B, "-i", b.path]
         bw = even(W * max(5, min(100, int(b.width_pct))) / 100.0)
-        fl.append(
-            f"[{idx}:v]scale={bw}:-2,setsar=1,format=rgba,"
-            f"setpts=PTS-STARTPTS+{ls:.3f}/TB[bn{k}]"
-        )
+        chain = f"[{idx}:v]scale={bw}:-2,setsar=1"
+        if b.chroma:
+            key = _key_hex(b)
+            sim = max(0.01, min(0.6, float(b.similarity)))
+            bl = max(0.0, min(0.5, float(b.blend)))
+            chain += f",format=yuva444p,chromakey={key}:{sim:.3f}:{bl:.3f},format=rgba"
+            sp = _despill_type(key)
+            if sp:
+                chain += f",despill=type={sp}"
+        else:
+            chain += ",format=rgba"
+        fl.append(f"{chain},setpts=PTS-STARTPTS+{ls:.3f}/TB[bn{k}]")
         if b.position == "top":
             y = f"{main_top + margin}"
         elif b.position == "bottom":
             y = f"{main_top + main_h - margin}-overlay_h"
         elif b.position == "center":
             y = f"{main_top}+({main_h}-overlay_h)/2"
-        else:  # seam — на стыке основного и сдвг-видео (или по центру кадра)
+        elif b.position == "seam":
             y = f"{seam}-overlay_h/2"
+        else:  # frame — строго по центру всего кадра
+            y = "(main_h-overlay_h)/2"
         fl.append(
             f"[{cur}][bn{k}]overlay=x=(main_w-overlay_w)/2:y={y}:eof_action=pass:"
             f"enable='between(t,{ls:.3f},{ls + ld:.3f})'[v{k}]"
         )
         cur = f"v{k}"
+        if is_video and b.audio and banner_has_audio(b.path):
+            banner_audio.append((f"{idx}:a", ls, ld))
+            if b.duck:
+                ducks.append((ls, ls + ld, max(0, min(100, int(b.duck_level))) / 100.0))
         idx += 1
 
     fl.append(f"[{cur}]format=yuv420p[vout]")
+    amap = None
+    if banner_audio:
+        st = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+        if has_audio:
+            main = f"[0:a]{st}"
+        else:
+            main = f"anullsrc=r=44100:cl=stereo,atrim=0:{L},{st}"
+        for a0, a1, lvl in ducks:
+            main += f",volume={lvl:.2f}:enable='between(t,{a0:.3f},{a1:.3f})'"
+        fl.append(main + "[am]")
+        labels = ["[am]"]
+        for j, (src, ls, ld) in enumerate(banner_audio):
+            ms = int(round(ls * 1000))
+            fl.append(f"[{src}]{st},atrim=0:{ld:.3f},asetpts=PTS-STARTPTS,adelay={ms}|{ms}[ab{j}]")
+            labels.append(f"[ab{j}]")
+        fl.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:dropout_transition=0:normalize=0[aout]")
+        amap = "[aout]"
+    elif has_audio:
+        amap = "0:a:0"
     args += ["-filter_complex", ";".join(fl), "-map", "[vout]"]
-    if has_audio:
-        args += ["-map", "0:a:0", "-c:a", "aac", "-b:a", "192k", "-ar", "44100"]
+    if amap:
+        args += ["-map", amap, "-c:a", "aac", "-b:a", "192k", "-ar", "44100"]
     args += [
         "-c:v", "libx264", "-preset", s.preset or "veryfast", "-crf", str(int(s.crf)),
         "-r", str(fps), "-t", L, "-movflags", "+faststart", out_path,

@@ -43,8 +43,16 @@ class Banner:
     path: str
     start: float = 0.0          # секунда начала показа
     duration: float = 3.0       # сколько секунд показывать
-    position: str = "seam"      # top | center | seam | bottom
+    position: str = "frame"     # frame (строго по центру кадра) | seam | top | center | bottom
     width_pct: int = 80         # ширина баннера в % от ширины кадра
+    # видео-баннер на зелёном фоне
+    chroma: bool = False        # вырезать фон (хромакей)
+    key_color: str = "auto"     # цвет фона: auto (определить по краям) или #RRGGBB
+    similarity: float = 0.14    # насколько похожие на фон цвета вырезать (0.01–0.6)
+    blend: float = 0.08         # мягкость края
+    audio: bool = True          # звук баннера в ролик
+    duck: bool = True           # приглушать основное видео, пока идёт баннер
+    duck_level: int = 25        # громкость основного видео во время баннера, %
 
 
 @dataclass
@@ -96,7 +104,12 @@ class Settings:
     theme: str = "dark"
 
     def banner_objs(self):
-        return [b if isinstance(b, Banner) else Banner(**b) for b in self.banners]
+        return [b if isinstance(b, Banner) else banner_from_dict(b) for b in self.banners]
+
+
+def banner_from_dict(d: dict) -> Banner:
+    names = {f.name for f in fields(Banner)}
+    return Banner(**{k: v for k, v in d.items() if k in names})
 
 
 def _settings_path() -> str:
@@ -112,7 +125,7 @@ def load_settings() -> Settings:
         for k, v in data.items():
             if k in names:
                 setattr(s, k, v)
-        s.banners = [Banner(**b) if isinstance(b, dict) else b for b in s.banners]
+        s.banners = [banner_from_dict(b) if isinstance(b, dict) else b for b in s.banners]
     except Exception:
         pass
     return s

@@ -10,9 +10,9 @@ import time
 from dataclasses import asdict, fields
 
 from . import tiktok
-from .config import Banner, Settings, fmt_time, load_settings, parse_time, save_settings
+from .config import Banner, Settings, banner_from_dict, fmt_time, load_settings, parse_time, save_settings
 from .jobs import CANCELLED, DONE, FAILED, QUEUED, RUNNING, JobManager
-from .render import BANNER_EXT, VIDEO_EXT, FillerPicker, clip_count_preview, parse_ranges
+from .render import BANNER_EXT, IMAGE_EXT, VIDEO_EXT, FillerPicker, clip_count_preview, detect_key_color, parse_ranges
 from .uploads import UploadManager, title_part_from_file
 from .uploads import CANCELLED as U_CANCELLED
 from .uploads import DONE as U_DONE
@@ -55,9 +55,7 @@ def settings_from_dict(d: dict, base: Settings) -> Settings:
             if f.name in TIME_FIELDS:
                 v = parse_time(v)
             elif f.name == "banners":
-                v = [Banner(path=str(b.get("path", "")), start=parse_time(b.get("start", 0)),
-                            duration=parse_time(b.get("duration", 3)), position=str(b.get("position", "seam")),
-                            width_pct=int(float(b.get("width_pct", 80)))) for b in (v or [])]
+                v = [_banner(b) for b in (v or [])]
             elif isinstance(cur, bool):
                 v = bool(v)
             elif isinstance(cur, int):
@@ -79,6 +77,20 @@ def settings_from_dict(d: dict, base: Settings) -> Settings:
     if s.split_mode == "ranges":
         parse_ranges(s.ranges)  # бросит понятную ошибку
     return s
+
+
+def _banner(d: dict) -> Banner:
+    b = banner_from_dict(dict(d))
+    b.path = str(b.path or "")
+    b.start = parse_time(b.start)
+    b.duration = parse_time(b.duration)
+    b.width_pct = int(float(b.width_pct))
+    b.similarity = float(b.similarity)
+    b.blend = float(b.blend)
+    b.duck_level = int(float(b.duck_level))
+    for k in ("chroma", "audio", "duck"):
+        setattr(b, k, bool(getattr(b, k)))
+    return b
 
 
 _FIELD_NAMES = {"seg_seconds": "Длительность отрывка", "parts": "Количество частей", "skip_start": "Пропуск в начале",
@@ -210,7 +222,87 @@ class Api:
         return self._dialog("folder", "Выберите папку", directory=current or "")
 
     def pick_banner(self):
-        return self._dialog("open", "Выберите баннер", types=self._types("Картинки и видео", BANNER_EXT))
+        p = self._dialog("open", "Выберите баннер (видео на зелёном фоне или картинку)",
+                         types=self._types("Видео и картинки", BANNER_EXT))
+        return self.banner_info(p) if p else None
+
+    def banner_info(self, path):
+        """Что за файл баннера: видео или картинка, длина, есть ли звук, цвет фона."""
+        from .ffmpeg_utils import probe
+
+        ext = os.path.splitext(path)[1].lower()
+        info = {"path": path, "isVideo": ext not in IMAGE_EXT and ext != ".gif", "duration": 0.0,
+                "hasAudio": False, "keyColor": "", "greenish": False}
+        try:
+            pr = probe(path)
+            info["duration"] = round(pr["duration"], 2)
+            info["hasAudio"] = pr["has_audio"]
+        except Exception:  # noqa: BLE001
+            pass
+        if info["isVideo"]:
+            c = detect_key_color(path)
+            r, g, b = (int(c[i:i + 2], 16) for i in (1, 3, 5))
+            info["keyColor"] = c
+            info["greenish"] = (g > 90 and g > r * 1.4 and g > b * 1.2) or (b > 90 and b > r * 1.4 and b > g * 1.2)
+        return info
+
+    def banner_preview(self, d):
+        """Кадр баннера с вырезанным фоном поверх шахматки — чтобы подобрать чувствительность."""
+        import base64
+        import subprocess
+        import tempfile
+
+        from .ffmpeg_utils import ffmpeg_path, popen_kwargs
+        from .render import _despill_type, _key_hex
+
+        b = _banner(d)
+        if not os.path.isfile(b.path):
+            return ""
+        fd, out = tempfile.mkstemp(suffix=".jpg")
+        os.close(fd)
+        chain = "[0:v]scale=480:-2,setsar=1"
+        if b.chroma:
+            key = _key_hex(b)
+            chain += (f",format=yuva444p,chromakey={key}:{max(0.01, min(0.6, b.similarity)):.3f}:"
+                      f"{max(0.0, min(0.5, b.blend)):.3f},format=rgba")
+            sp = _despill_type(key)
+            if sp:
+                chain += f",despill=type={sp}"
+        try:
+            from .ffmpeg_utils import probe
+
+            pr = probe(b.path)
+            ph = max(60, min(720, int(round(480 * pr["height"] / pr["width"] / 2)) * 2)) if pr["width"] else 270
+        except Exception:  # noqa: BLE001
+            ph = 270
+        fc = (f"{chain}[fg];color=c=0x3A3D45:s=480x{ph},format=rgba,"
+              f"geq=r='if(eq(mod(floor(X/24)+floor(Y/24),2),0),58,40)':g='if(eq(mod(floor(X/24)+floor(Y/24),2),0),61,43)':"
+              f"b='if(eq(mod(floor(X/24)+floor(Y/24),2),0),69,50)':a=255[bg];"
+              f"[bg][fg]overlay=shortest=1:x=0:y=(H-h)/2")
+        at = min(1.0, max(0.0, (self._safe_dur(b.path) or 2) / 3))
+        try:
+            subprocess.run([ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{at:.2f}", "-i", b.path,
+                            "-filter_complex", fc, "-frames:v", "1", "-q:v", "4", out],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, **popen_kwargs())
+            with open(out, "rb") as f:
+                data = f.read()
+            return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii") if data else ""
+        except Exception:  # noqa: BLE001
+            return ""
+        finally:
+            try:
+                os.remove(out)
+            except OSError:
+                pass
+
+    @staticmethod
+    def _safe_dur(path):
+        from .ffmpeg_utils import probe
+
+        try:
+            return probe(path)["duration"]
+        except Exception:  # noqa: BLE001
+            return 0
 
     def open_path(self, path):
         if path and not os.path.exists(path):

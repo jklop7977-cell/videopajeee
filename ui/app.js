@@ -171,7 +171,7 @@ function renderModeParams(keepFocus = false) {
 }
 
 // ------------------------------------------------------------ правая панель: кадр
-const POS = { seam: "На стыке видео", top: "Сверху основного", center: "По центру основного", bottom: "Снизу основного" };
+const POS = { frame: "Строго по центру кадра", seam: "На стыке видео", top: "Сверху основного", center: "По центру основного", bottom: "Снизу основного" };
 const FIT = { crop: "Обрезать края", blur: "Целиком + размытый фон", fit: "Целиком + чёрные полосы" };
 const PRIV = { PUBLIC_TO_EVERYONE: "Всем", MUTUAL_FOLLOW_FRIENDS: "Друзьям", FOLLOWER_OF_CREATOR: "Подписчикам", SELF_ONLY: "Только мне" };
 const QUALITY = { 18: "максимальное", 20: "высокое", 23: "среднее", 26: "экономное" };
@@ -194,10 +194,12 @@ function renderPhone() {
     if (b.position === "top") y = mainTop + 6;
     else if (b.position === "bottom") y = mainTop + mainH - 6;
     else if (b.position === "center") y = mainTop + mainH / 2;
-    else y = seam;
+    else if (b.position === "seam") y = seam;
+    else y = 50;
     const st = Number(String(b.start).indexOf(":") >= 0 ? 0 : b.start) || 0;
     const label = String(b.start).indexOf(":") >= 0 ? `${b.start}` : fmtTime(st);
-    return `<div class="bn" style="top:${y / H * 100}%; width:${Math.max(14, Number(b.width_pct) || 80)}%">${esc(label)}</div>`;
+    const vid = isVideoPath(b.path);
+    return `<div class="bn${vid ? " vid" : ""}" style="top:${y / H * 100}%; width:${Math.max(14, Number(b.width_pct) || 80)}%">${vid ? "▶ " : ""}${esc(label)}</div>`;
   }).join("");
   ph.innerHTML = (mainFirst ? mainZone + fillZone : fillZone + mainZone) + bns;
   $("#frame-size").textContent = `${S.out_width} × ${S.out_height}`;
@@ -279,7 +281,7 @@ const DRAWERS = {
       <span class="hint" id="bmode-hint"></span></div>
     <div id="banner-list" style="display:flex;flex-direction:column;gap:10px"></div>
     <button class="btn accent wide" id="btn-add-banner">+ Добавить баннер</button>
-    <p class="note">Подходят PNG/JPG (прозрачность сохраняется), GIF и короткие видео.</p>`],
+    <p class="note">Рекламное видео на зелёном фоне: программа сама найдёт цвет фона и вырежет его, звук рекламы попадёт в ролик. Картинки PNG/JPG тоже подходят.</p>`],
   quality: ["Качество", () => `
     <div class="field"><label class="field-label" for="d-res">Разрешение ролика</label>
       <select id="d-res" data-res><option value="1080x1920">1080 × 1920 (TikTok)</option><option value="720x1280">720 × 1280</option></select></div>
@@ -338,6 +340,40 @@ document.addEventListener("change", (e) => {
 document.addEventListener("input", (e) => { if (e.target.dataset && e.target.dataset.k === "main_ratio") updateRatio(); });
 
 // ------------------------------------------------------------ баннеры
+const IMG_EXT = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
+function isVideoPath(p) { const e = String(p || "").split(".").pop().toLowerCase(); return !!p && !IMG_EXT.includes(e); }
+const bannerMeta = new Map();   // путь → {info, preview}
+const previewTimers = {};
+
+function newBanner(info) {
+  const v = info.isVideo;
+  return { path: info.path, start: 0, duration: v ? (info.duration || 5) : 3, position: "frame", width_pct: v ? 90 : 80,
+    chroma: !!(v && info.greenish), key_color: "auto", similarity: 0.14, blend: 0.08,
+    audio: !!(v && info.hasAudio), duck: true, duck_level: 25 };
+}
+function metaFor(b) {
+  if (!isVideoPath(b.path)) return {};
+  let m = bannerMeta.get(b.path);
+  if (!m) {
+    m = { info: null };
+    bannerMeta.set(b.path, m);
+    api("banner_info", b.path).then((info) => { m.info = info; renderBanners(); });
+  }
+  return m;
+}
+function schedulePreview(i) {
+  clearTimeout(previewTimers[i]);
+  previewTimers[i] = setTimeout(() => {
+    const b = (S.banners || [])[i];
+    if (!b || !isVideoPath(b.path)) return;
+    const img = $(`[data-bi="${i}"] .bprev`);
+    if (img) img.classList.add("busy");
+    api("banner_preview", b).then((url) => {
+      const el = $(`[data-bi="${i}"] .bprev`);
+      if (el && url) { el.src = url; el.classList.remove("busy"); }
+    });
+  }, 300);
+}
 function renderBanners() {
   const box = $("#banner-list");
   if (!box) return;
@@ -347,26 +383,59 @@ function renderBanners() {
     : "0:05 — баннер на 5-й секунде каждого ролика";
   box.innerHTML = (S.banners || []).map((b, i) => {
     const name = String(b.path || "").split(/[\\/]/).pop() || "файл не выбран";
+    const vid = isVideoPath(b.path);
+    const m = metaFor(b);
+    const detected = m.info && m.info.keyColor ? m.info.keyColor : "#00FF00";
+    const keyVal = b.key_color && b.key_color !== "auto" ? b.key_color : detected;
+    const video = !vid ? "" : `
+      <div class="bsec">
+        <label class="switch-row"><span>Убрать зелёный фон</span><input type="checkbox" class="switch" data-bk="chroma" ${b.chroma ? "checked" : ""}></label>
+        ${!b.chroma ? "" : `
+        <img class="bprev" alt="Как будет выглядеть баннер без фона" src="">
+        <div class="field inline"><span class="field-label">Цвет фона</span>
+          <div class="row-gap"><input type="color" class="color" data-bk="key_color" value="${esc(keyVal)}" aria-label="Цвет фона">
+          <button class="btn ghost small${b.key_color === "auto" ? " on" : ""}" data-bact="auto">${b.key_color === "auto" ? "Авто ✓" : "Авто"}</button></div></div>
+        <div class="field"><span class="field-label">Чувствительность — больше значит вырезать смелее</span>
+          <div class="range-row"><input type="range" min="0.02" max="0.5" step="0.01" data-bk="similarity" value="${esc(b.similarity)}"><b data-show="similarity">${Math.round(b.similarity * 100)}</b></div></div>
+        <div class="field"><span class="field-label">Мягкость края</span>
+          <div class="range-row"><input type="range" min="0" max="0.3" step="0.01" data-bk="blend" value="${esc(b.blend)}"><b data-show="blend">${Math.round(b.blend * 100)}</b></div></div>`}
+      </div>
+      <div class="bsec">
+        <label class="switch-row"><span>Звук рекламы в ролике</span><input type="checkbox" class="switch" data-bk="audio" ${b.audio ? "checked" : ""}></label>
+        ${!b.audio ? "" : `
+        <label class="switch-row"><span>Приглушать основное видео</span><input type="checkbox" class="switch" data-bk="duck" ${b.duck ? "checked" : ""}></label>
+        ${!b.duck ? "" : `<div class="range-row"><input type="range" min="0" max="100" step="5" data-bk="duck_level" value="${esc(b.duck_level)}" aria-label="Громкость основного видео"><b data-show="duck_level">${esc(b.duck_level)}%</b></div>`}`}
+        ${m.info && m.info.isVideo && !m.info.hasAudio ? `<span class="hint">В этом видео нет звука.</span>` : ""}
+      </div>`;
     return `<div class="bcard" data-bi="${i}">
-      <div class="bcard-head"><span class="bcard-name" title="${esc(b.path)}">${esc(name)}</span>
+      <div class="bcard-head"><span class="chip">${vid ? "Видео" : "Картинка"}</span><span class="bcard-name" title="${esc(b.path)}">${esc(name)}</span>
         <button class="btn ghost small" data-bact="file">Файл</button>
         <button class="icon-btn" data-bact="dup" aria-label="Копия" title="Копия на следующий таймкод">${icon("film")}</button>
         <button class="icon-btn" data-bact="del" aria-label="Удалить">${icon("trash")}</button></div>
       <div class="grid2">
         <div class="field"><span class="field-label">Показать с</span><input class="time" style="width:100%" data-bk="start" value="${esc(typeof b.start === "number" ? fmtTime(b.start) : b.start)}"></div>
-        <div class="field"><span class="field-label">Сколько секунд</span><input class="num" style="width:100%" data-bk="duration" value="${esc(b.duration)}"></div>
+        <div class="field"><span class="field-label">Секунд${vid && m.info && m.info.duration ? ` · видео ${Math.round(m.info.duration)} с` : ""}</span><input class="num" style="width:100%" data-bk="duration" value="${esc(b.duration)}"></div>
       </div>
       <div class="field"><span class="field-label">Где</span><select data-bk="position">${Object.entries(POS).map(([k, v]) => `<option value="${k}"${b.position === k ? " selected" : ""}>${v}</option>`).join("")}</select></div>
-      <div class="field"><span class="field-label">Ширина</span><div class="range-row"><input type="range" min="10" max="100" data-bk="width_pct" value="${esc(b.width_pct)}"><b>${esc(b.width_pct)}%</b></div></div>
+      <div class="field"><span class="field-label">Ширина</span><div class="range-row"><input type="range" min="10" max="100" data-bk="width_pct" value="${esc(b.width_pct)}"><b data-show="width_pct">${esc(b.width_pct)}%</b></div></div>
+      ${video}
     </div>`;
-  }).join("") || `<div class="empty small">Баннеров нет. Добавьте картинку с рекламой и укажите, когда её показывать.</div>`;
+  }).join("") || `<div class="empty small">Баннеров нет. Добавьте рекламное видео на зелёном фоне или картинку и укажите, когда показывать.</div>`;
+  (S.banners || []).forEach((b, i) => { if (b.chroma && isVideoPath(b.path)) schedulePreview(i); });
 }
+const BOOL_BK = new Set(["chroma", "audio", "duck"]);
+const NUM_BK = new Set(["width_pct", "similarity", "blend", "duck_level"]);
 document.addEventListener("input", (e) => {
   const el = e.target.closest("[data-bk]");
-  if (!el) return;
-  const i = Number(el.closest("[data-bi]").dataset.bi), k = el.dataset.bk;
-  S.banners[i][k] = k === "width_pct" ? Number(el.value) : el.value;
-  if (k === "width_pct") el.nextElementSibling.textContent = el.value + "%";
+  if (!el || el.tagName === "SELECT") return;
+  const card = el.closest("[data-bi]");
+  const i = Number(card.dataset.bi), k = el.dataset.bk, b = S.banners[i];
+  if (BOOL_BK.has(k)) { b[k] = el.checked; scheduleSave(); renderBanners(); renderPhone(); return; }
+  b[k] = NUM_BK.has(k) ? Number(el.value) : el.value;
+  const show = $(`[data-show="${k}"]`, card);
+  if (show) show.textContent = k === "similarity" || k === "blend" ? Math.round(b[k] * 100) : b[k] + "%";
+  if (k === "key_color") { const a = $('[data-bact="auto"]', card); if (a) { a.textContent = "Авто"; a.classList.remove("on"); } }
+  if (["similarity", "blend", "key_color"].includes(k)) schedulePreview(i);
   scheduleSave(); renderPhone();
 });
 document.addEventListener("change", (e) => {
@@ -377,11 +446,13 @@ document.addEventListener("change", (e) => {
 });
 document.addEventListener("click", async (e) => {
   if (e.target.closest("#btn-add-banner")) {
-    const p = await api("pick_banner");
-    if (!p) return;
+    const info = await api("pick_banner");
+    if (!info) return;
+    bannerMeta.set(info.path, { info });
     S.banners = S.banners || [];
-    S.banners.push({ path: p, start: 0, duration: 3, position: "seam", width_pct: 80 });
+    S.banners.push(newBanner(info));
     renderBanners(); renderSide(); flushSave();
+    if (info.isVideo && !info.greenish) toast("Фон у этого видео не похож на зелёный, вырезание выключено. Его можно включить вручную.");
     return;
   }
   const a = e.target.closest("[data-bact]");
@@ -392,7 +463,13 @@ document.addEventListener("click", async (e) => {
     const st = typeof b.start === "number" ? b.start : 0;
     S.banners.splice(i + 1, 0, { ...b, start: st + (Number(b.duration) || 3) });
   }
-  if (a.dataset.bact === "file") { const p = await api("pick_banner"); if (p) b.path = p; }
+  if (a.dataset.bact === "auto") b.key_color = "auto";
+  if (a.dataset.bact === "file") {
+    const info = await api("pick_banner");
+    if (!info) return;
+    bannerMeta.set(info.path, { info });
+    Object.assign(b, newBanner(info), { start: b.start, position: b.position });
+  }
   renderBanners(); renderSide(); flushSave();
 });
 
