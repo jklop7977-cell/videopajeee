@@ -90,12 +90,15 @@ jobs:
         include:
           - runner: macos-15
             arch: apple-silicon
+          # вторая попытка под M1–M4 на других машинах GitHub (у macos-15 arm часто нет свободных)
+          - runner: macos-26
+            arch: apple-silicon
           - runner: macos-15-intel
             arch: intel
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
-    continue-on-error: ${{ matrix.arch == 'intel' }}
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -149,7 +152,7 @@ jobs:
           ls -la *.dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: SlopMaker-mac-${{ matrix.arch }}
+          name: SlopMaker-mac-${{ matrix.arch }}-${{ matrix.runner }}
           path: SlopMaker-mac-${{ matrix.arch }}.dmg
       - name: Выложить .dmg в Releases
         if: github.ref == 'refs/heads/claude/kind-albattani-4257te' || github.event_name == 'workflow_dispatch'
