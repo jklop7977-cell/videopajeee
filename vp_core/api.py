@@ -113,7 +113,12 @@ def _banner(d: dict) -> Banner:
     b.similarity = float(b.similarity)
     b.blend = float(b.blend)
     b.duck_level = int(float(b.duck_level))
-    for k in ("chroma", "audio", "duck"):
+    b.dim = max(0, min(95, int(float(b.dim or 0))))
+    try:
+        b.speed = max(0.25, min(4.0, float(str(b.speed).replace(",", ".") or 1)))
+    except ValueError:
+        b.speed = 1.0
+    for k in ("chroma", "audio", "duck", "pause", "blur", "speed_fit"):
         setattr(b, k, bool(getattr(b, k)))
     return b
 

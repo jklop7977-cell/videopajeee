@@ -14,7 +14,8 @@ from .config import app_dir
 from .fonts import fonts_dir
 from .moments import loudness_per_second, pick_best
 from .qc import check_clip
-from .render import FillerPicker, banners_for_clip, build_clip_args, frame_layout, plan_segments
+from .render import (FillerPicker, banner_timeline, banners_for_clip, build_clip_args, frame_layout, plan_segments,
+                     shift_words)
 from .transcribe import available as speech_available
 from .transcribe import transcribe, words_in
 
@@ -316,23 +317,24 @@ class Job:
                 if picker and not filler:
                     raise RuntimeError("Ни один файл из папки сдвг-видео не удалось прочитать")
                 out = os.path.join(self.out_dir, f"{short} - часть {i + 1:02d}.mp4")
-                bns = banners_for_clip(cs, cl, s, i, info["duration"])
+                bns, pauses, out_len = banner_timeline(banners_for_clip(cs, cl, s, i, info["duration"]), cl)
                 ass_rel = None
                 if need_ass:
                     W, H, main_top, main_h, seam, _f = frame_layout(s, bool(filler))
-                    text = build_ass(s, Layout(W, H, main_top, main_h, seam), words_in(words_by.get(src, []), cs, cl), cl,
+                    words = shift_words(words_in(words_by.get(src, []), cs, cl), pauses)
+                    text = build_ass(s, Layout(W, H, main_top, main_h, seam), words, out_len,
                                      [(ls, ls + ld) for _b, ls, ld, _o in bns], self.title, i + 1, len(segs))
                     if text:
                         ass_rel = f"work/job{self.id}_{i + 1}.ass"
                         with open(os.path.join(app_dir(), ass_rel), "w", encoding="utf-8") as f:
                             f.write(text)
-                args = build_clip_args(src, cs, cl, filler, bns, s, info["has_audio"], out, ass_rel)
+                args = build_clip_args(src, cs, cl, filler, bns, s, info["has_audio"], out, ass_rel, pauses)
 
                 def clip_prog(frac, i=i):
                     self.progress = base_prog + span * (i + frac) / len(segs)
 
                 try:
-                    run_ffmpeg(args, cl, clip_prog, self.cancel_event, cwd=app_dir())
+                    run_ffmpeg(args, out_len, clip_prog, self.cancel_event, cwd=app_dir())
                 except Cancelled:
                     try:
                         os.remove(out)
@@ -347,7 +349,7 @@ class Job:
                             pass
                 if s.qc_enabled:
                     self.detail = f"Проверяю часть {i + 1}"
-                    for issue in check_clip(out, cl):
+                    for issue in check_clip(out, out_len):
                         self.warnings.append(f"Часть {i + 1:02d}: {issue}")
                 self.clips_done = i + 1
                 self.files.append(out)

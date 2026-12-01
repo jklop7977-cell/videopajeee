@@ -127,6 +127,62 @@ def banners_for_clip(clip_start: float, clip_len: float, s: Settings, clip_index
     return out
 
 
+SPEED_MIN, SPEED_MAX = 0.25, 4.0
+
+
+def banner_speed(b) -> float:
+    """Скорость воспроизведения видео-баннера (картинкам скорость не нужна)."""
+    ext = os.path.splitext(b.path)[1].lower()
+    if ext in IMAGE_EXT:
+        return 1.0
+    sp = float(b.speed or 1.0)
+    if b.speed_fit and float(b.duration) > 0:
+        try:
+            d = probe(b.path)["duration"]
+            if d > 0:
+                sp = d / float(b.duration)
+        except Exception:  # noqa: BLE001
+            pass
+    return max(SPEED_MIN, min(SPEED_MAX, sp))
+
+
+def banner_timeline(bns, clip_len: float):
+    """Учитывает баннеры-паузы: пока идёт такой баннер, основное видео стоит на стоп-кадре,
+    поэтому всё, что после него, сдвигается и ролик становится длиннее.
+    Возвращает (баннеры во времени готового ролика, паузы [(момент_в_отрывке, длительность)], длина ролика)."""
+    out, pauses, shift = [], [], 0.0
+    for b, ls, ld, off in sorted(bns, key=lambda x: (x[1], bool(x[0].pause))):
+        out.append((b, ls + shift, ld, off))
+        if b.pause:
+            p = min(max(0.0, ls), clip_len)
+            pauses.append((p, ld))
+            shift += ld
+    return out, pauses, clip_len + shift
+
+
+def shift_time(t: float, pauses) -> float:
+    """Время в отрывке → время в готовом ролике (с учётом пауз)."""
+    return t + sum(d for p, d in pauses if t >= p - 1e-6)
+
+
+def shift_words(words, pauses):
+    if not pauses:
+        return words
+    return [(w, shift_time(a, pauses), shift_time(b, pauses)) for w, a, b in words]
+
+
+def _atempo(sp: float) -> str:
+    parts = []
+    while sp < 0.5:
+        parts.append(0.5)
+        sp /= 0.5
+    while sp > 100:
+        parts.append(100.0)
+        sp /= 100
+    parts.append(sp)
+    return ",".join(f"atempo={x:.4f}" for x in parts)
+
+
 def frame_layout(s: Settings, with_filler: bool):
     """(W, H, main_top, main_h, seam, fill_h) — где в кадре основное видео."""
     W, H = even(s.out_width), even(s.out_height)
@@ -265,15 +321,26 @@ def _fit_chain(src: str, w: int, h: int, mode: str, fps: int, out: str) -> str:
 
 
 def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Settings,
-                    has_audio: bool, out_path: str, ass_file: str | None = None):
-    """Аргументы ffmpeg (без имени программы) для одного отрывка."""
+                    has_audio: bool, out_path: str, ass_file: str | None = None, pauses=None):
+    """Аргументы ffmpeg (без имени программы) для одного отрывка.
+    banners — уже во времени готового ролика (см. banner_timeline), pauses — стоп-кадры основного видео."""
     W, H = even(s.out_width), even(s.out_height)
     fps = max(10, int(s.fps))
-    L = f"{clip_len:.3f}"
+    pauses = sorted(pauses or [])
+    total_pause = sum(d for _p, d in pauses)
+    L_in = f"{clip_len:.3f}"
+    L = f"{clip_len + total_pause:.3f}"
 
-    args = ["-hide_banner", "-y", "-ss", f"{clip_start:.3f}", "-t", L, "-i", main_path]
+    args = ["-hide_banner", "-y", "-ss", f"{clip_start:.3f}", "-t", L_in, "-i", main_path]
     fl = []
     idx = 1
+    main_v = "[0:v]"
+    if pauses:
+        # кадры после момента паузы сдвигаются вперёд, а fps в цепочке ниже заполняет дыру
+        # повтором последнего кадра — получается стоп-кадр
+        terms = "+".join(f"{d:.3f}*gte((PTS-STARTPTS)*TB\\,{p:.3f})" for p, d in pauses)
+        fl.append(f"[0:v]setpts=PTS-STARTPTS+({terms})/TB,tpad=stop_mode=clone:stop_duration={total_pause + 1:.3f}[mainsrc]")
+        main_v = "[mainsrc]"
 
     if filler:
         fpath, foff = filler
@@ -281,7 +348,7 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
         fidx = idx
         idx += 1
         _W, _H, main_top, main_h, seam, fill_h = frame_layout(s, True)
-        fl.append(_fit_chain("[0:v]", W, main_h, s.main_fit, fps, "mainv"))
+        fl.append(_fit_chain(main_v, W, main_h, s.main_fit, fps, "mainv"))
         fl.append(
             f"[{fidx}:v]scale={W}:{fill_h}:force_original_aspect_ratio=increase,"
             f"crop={W}:{fill_h},setsar=1,fps={fps}[fillv]"
@@ -291,7 +358,7 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
         else:
             fl.append("[mainv][fillv]vstack=inputs=2:shortest=1[base]")
     else:
-        fl.append(_fit_chain("[0:v]", W, H, s.main_fit, fps, "base"))
+        fl.append(_fit_chain(main_v, W, H, s.main_fit, fps, "base"))
         main_h, main_top, seam = H, 0, H // 2
 
     cur = "base"
@@ -301,14 +368,27 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
     for k, (b, ls, ld, boff) in enumerate(banners):
         ext = os.path.splitext(b.path)[1].lower()
         is_video = ext not in IMAGE_EXT and ext != ".gif"
+        bsp = banner_speed(b)
         B = f"{ld:.3f}"
+        Bs = f"{ld * bsp:.3f}"  # сколько секунд самого файла уйдёт в показ с учётом скорости
         if ext in IMAGE_EXT:
             args += ["-loop", "1", "-framerate", str(fps), "-t", B, "-i", b.path]
         elif ext == ".gif":
-            args += ["-ignore_loop", "0", "-t", B, "-i", b.path]
+            args += ["-ignore_loop", "0", "-t", Bs, "-i", b.path]
         else:
             # видео-баннер играет один раз с начала (или с нужного места, если отрывок начался посреди него)
-            args += ["-ss", f"{boff:.3f}", "-t", B, "-i", b.path]
+            args += ["-ss", f"{boff * bsp:.3f}", "-t", Bs, "-i", b.path]
+        # приглушение видеоряда под баннером: размытие и затемнение
+        on = f"enable='between(t,{ls:.3f},{ls + ld:.3f})'"
+        dim = max(0, min(95, int(b.dim or 0)))
+        if b.blur or dim:
+            ch = []
+            if b.blur:
+                ch.append(f"boxblur={max(4, W // 45)}:2:{on}")
+            if dim:
+                ch.append(f"drawbox=x=0:y=0:w=iw:h=ih:color=black@{dim / 100:.2f}:t=fill:{on}")
+            fl.append(f"[{cur}]{','.join(ch)}[dm{k}]")
+            cur = f"dm{k}"
         bw = even(W * max(5, min(100, int(b.width_pct))) / 100.0)
         chain = f"[{idx}:v]scale={bw}:-2,setsar=1"
         if b.chroma:
@@ -321,7 +401,7 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
                 chain += f",despill=type={sp}"
         else:
             chain += ",format=rgba"
-        fl.append(f"{chain},setpts=PTS-STARTPTS+{ls:.3f}/TB[bn{k}]")
+        fl.append(f"{chain},setpts=(PTS-STARTPTS)/{bsp:.4f}+{ls:.3f}/TB[bn{k}]")
         if b.position == "top":
             y = f"{main_top + margin}"
         elif b.position == "bottom":
@@ -338,8 +418,8 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
         )
         cur = f"v{k}"
         if is_video and b.audio and banner_has_audio(b.path):
-            banner_audio.append((f"{idx}:a", ls, ld))
-            if b.duck:
+            banner_audio.append((f"{idx}:a", ls, ld, bsp))
+            if b.duck and not b.pause:
                 ducks.append((ls, ls + ld, max(0, min(100, int(b.duck_level))) / 100.0))
         idx += 1
 
@@ -349,19 +429,34 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
         cur = "vsub"
     fl.append(f"[{cur}]format=yuv420p[vout]")
     amap = None
-    if banner_audio:
+    if banner_audio or (pauses and has_audio):
         st = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
         if has_audio:
             main = f"[0:a]{st}"
         else:
-            main = f"anullsrc=r=44100:cl=stereo,atrim=0:{L},{st}"
+            main = f"anullsrc=r=44100:cl=stereo,atrim=0:{L_in},{st}"
+        if pauses:
+            # звук основного видео: куски между паузами, а в паузах тишина
+            cuts = [0.0] + [p for p, _d in pauses] + [clip_len]
+            n = len(cuts) - 1
+            fl.append(f"{main},asplit={n}" + "".join(f"[as{j}]" for j in range(n)))
+            parts = []
+            for j in range(n):
+                fl.append(f"[as{j}]atrim={cuts[j]:.3f}:{cuts[j + 1]:.3f},asetpts=PTS-STARTPTS[ap{j}]")
+                parts.append(f"[ap{j}]")
+                if j < len(pauses):
+                    fl.append(f"anullsrc=r=44100:cl=stereo,atrim=0:{pauses[j][1]:.3f},{st}[az{j}]")
+                    parts.append(f"[az{j}]")
+            fl.append(f"{''.join(parts)}concat=n={len(parts)}:v=0:a=1[acat]")
+            main = "[acat]anull"
         for a0, a1, lvl in ducks:
             main += f",volume={lvl:.2f}:enable='between(t,{a0:.3f},{a1:.3f})'"
         fl.append(main + "[am]")
         labels = ["[am]"]
-        for j, (src, ls, ld) in enumerate(banner_audio):
+        for j, (src, ls, ld, sp) in enumerate(banner_audio):
             ms = int(round(ls * 1000))
-            fl.append(f"[{src}]{st},atrim=0:{ld:.3f},asetpts=PTS-STARTPTS,adelay={ms}|{ms}[ab{j}]")
+            tempo = f",{_atempo(sp)}" if abs(sp - 1) > 1e-3 else ""
+            fl.append(f"[{src}]{st}{tempo},atrim=0:{ld:.3f},asetpts=PTS-STARTPTS,adelay={ms}|{ms}[ab{j}]")
             labels.append(f"[ab{j}]")
         fl.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:dropout_transition=0:normalize=0[aout]")
         amap = "[aout]"

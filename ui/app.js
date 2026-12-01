@@ -520,10 +520,18 @@ function renderBanners() {
       </div>
       <div class="bsec">
         <label class="switch-row"><span>Звук рекламы в ролике</span><input type="checkbox" class="switch" data-bk="audio" ${b.audio ? "checked" : ""}></label>
-        ${!b.audio ? "" : `
-        <label class="switch-row"><span>Приглушать основное видео</span><input type="checkbox" class="switch" data-bk="duck" ${b.duck ? "checked" : ""}></label>
+        ${!b.audio || b.pause ? "" : `
+        <label class="switch-row"><span>Приглушать звук основного видео</span><input type="checkbox" class="switch" data-bk="duck" ${b.duck ? "checked" : ""}></label>
         ${!b.duck ? "" : `<div class="range-row"><input type="range" min="0" max="100" step="5" data-bk="duck_level" value="${esc(b.duck_level)}" aria-label="Громкость основного видео"><b data-show="duck_level">${esc(b.duck_level)}%</b></div>`}`}
         ${m.info && m.info.isVideo && !m.info.hasAudio ? `<span class="hint">В этом видео нет звука.</span>` : ""}
+      </div>
+      <div class="bsec">
+        <span class="field-label">Скорость баннера</span>
+        <label class="switch-row"><span>Подогнать под «Секунд» — весь баннер успеет проиграться</span><input type="checkbox" class="switch" data-bk="speed_fit" ${b.speed_fit ? "checked" : ""}></label>
+        ${b.speed_fit ? `<span class="hint" data-show="speedhint">${speedHint(b, m)}</span>` : `
+        <div class="range-row"><input type="range" min="0.25" max="4" step="0.05" data-bk="speed" value="${esc(b.speed || 1)}" aria-label="Скорость баннера"><b data-show="speed">${fmtSpeed(b.speed || 1)}</b></div>
+        <div class="seg small block">${[0.5, 1, 1.25, 1.5, 2, 3].map((v) => `<button data-bact="speed" data-v="${v}" class="${Math.abs((b.speed || 1) - v) < 1e-3 ? "on" : ""}">${fmtSpeed(v)}</button>`).join("")}</div>
+        <span class="hint" data-show="speedhint">${speedHint(b, m)}</span>`}
       </div>`;
     return `<div class="bcard" data-bi="${i}">
       <div class="bcard-head"><span class="chip">${vid ? "Видео" : "Картинка"}</span><span class="bcard-name" title="${esc(b.path)}">${esc(name)}</span>
@@ -538,13 +546,35 @@ function renderBanners() {
       <div class="field"><span class="field-label">Ширина</span><div class="range-row"><input type="range" min="10" max="100" data-bk="width_pct" value="${esc(b.width_pct)}"><b data-show="width_pct">${esc(b.width_pct)}%</b></div></div>
       <div class="field"><span class="field-label">Группа ротации (необязательно)</span><input data-bk="group" value="${esc(b.group || "")}" placeholder="например: впн" spellcheck="false">
         <span class="hint">Баннеры одной группы чередуются: в 1-й ролик первый, во 2-й второй… Удобно для разных рекламодателей и промокодов.</span></div>
+      <div class="bsec">
+        <span class="field-label">Пока идёт баннер, основное видео</span>
+        <div class="seg small block"><button data-bact="pause" data-v="0" class="${b.pause ? "" : "on"}">Играет дальше</button><button data-bact="pause" data-v="1" class="${b.pause ? "on" : ""}">Пауза (стоп-кадр)</button></div>
+        ${b.pause ? `<span class="hint">Видео замрёт на время баннера и продолжится с того же места, ничего не пропадёт. Ролик станет длиннее на ${esc(b.duration)} с, звук видео в паузе выключен.</span>` : ""}
+        <div class="field"><span class="field-label">Затемнить видео под баннером</span>
+          <div class="range-row"><input type="range" min="0" max="90" step="5" data-bk="dim" value="${esc(b.dim || 0)}" aria-label="Затемнение"><b data-show="dim">${b.dim ? esc(b.dim) + "%" : "нет"}</b></div></div>
+        <label class="switch-row"><span>Размыть видео под баннером</span><input type="checkbox" class="switch" data-bk="blur" ${b.blur ? "checked" : ""}></label>
+      </div>
       ${video}
     </div>`;
   }).join("") || `<div class="empty small">Баннеров нет. Добавьте рекламное видео на зелёном фоне или картинку и укажите, когда показывать.</div>`;
   (S.banners || []).forEach((b, i) => { if (b.chroma && isVideoPath(b.path)) schedulePreview(i); });
 }
-const BOOL_BK = new Set(["chroma", "audio", "duck"]);
-const NUM_BK = new Set(["width_pct", "similarity", "blend", "duck_level"]);
+const BOOL_BK = new Set(["chroma", "audio", "duck", "blur", "speed_fit"]);
+const NUM_BK = new Set(["width_pct", "similarity", "blend", "duck_level", "dim", "speed"]);
+const fmtSpeed = (v) => `${String(+Number(v).toFixed(2)).replace(".", ",")}×`;
+function speedHint(b, m) {
+  const d = m && m.info && m.info.duration;
+  const show = Number(b.duration) || 0;
+  if (b.speed_fit) {
+    if (!d || !show) return "Скорость подберётся сама при монтаже.";
+    const sp = Math.max(0.25, Math.min(4, d / show));
+    return `Скорость ${fmtSpeed(sp)}: видео ${Math.round(d * 10) / 10} с уложится в ${show} с.` + (d / show > 4 ? " Больше 4× нельзя — конец обрежется." : d / show < 0.25 ? " Меньше 0,25× нельзя — баннер закончится раньше." : "");
+  }
+  if (!d) return "";
+  const sp = Number(b.speed) || 1;
+  const full = d / sp;
+  return `Весь баннер на ${fmtSpeed(sp)} длится ${Math.round(full * 10) / 10} с` + (full > show + 0.05 ? `, а показ — ${show} с: конец обрежется.` : ".");
+}
 document.addEventListener("input", (e) => {
   const el = e.target.closest("[data-bk]");
   if (!el || el.tagName === "SELECT") return;
@@ -553,7 +583,11 @@ document.addEventListener("input", (e) => {
   if (BOOL_BK.has(k)) { b[k] = el.checked; scheduleSave(); renderBanners(); renderPhone(); return; }
   b[k] = NUM_BK.has(k) ? Number(el.value) : el.value;
   const show = $(`[data-show="${k}"]`, card);
-  if (show) show.textContent = k === "similarity" || k === "blend" ? Math.round(b[k] * 100) : b[k] + "%";
+  if (show) show.textContent = k === "similarity" || k === "blend" ? Math.round(b[k] * 100) : k === "speed" ? fmtSpeed(b[k]) : k === "dim" && !b[k] ? "нет" : b[k] + "%";
+  if (k === "speed" || k === "duration") {
+    const h = $('[data-show="speedhint"]', card); if (h) h.textContent = speedHint(b, metaFor(b));
+    for (const x of $$('[data-bact="speed"]', card)) x.classList.toggle("on", Math.abs(Number(x.dataset.v) - b.speed) < 1e-3);
+  }
   if (k === "key_color") { const a = $('[data-bact="auto"]', card); if (a) { a.textContent = "Авто"; a.classList.remove("on"); } }
   if (["similarity", "blend", "key_color"].includes(k)) schedulePreview(i);
   scheduleSave(); renderPhone();
@@ -561,7 +595,7 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", (e) => {
   const el = e.target.closest("select[data-bk]");
   if (!el) return;
-  S.banners[Number(el.closest("[data-bi]").dataset.bi)].position = el.value;
+  S.banners[Number(el.closest("[data-bi]").dataset.bi)][el.dataset.bk] = el.value;
   scheduleSave(); renderSide();
 });
 document.addEventListener("click", async (e) => {
@@ -584,6 +618,8 @@ document.addEventListener("click", async (e) => {
     S.banners.splice(i + 1, 0, { ...b, start: st + (Number(b.duration) || 3) });
   }
   if (a.dataset.bact === "auto") b.key_color = "auto";
+  if (a.dataset.bact === "speed") b.speed = Number(a.dataset.v);
+  if (a.dataset.bact === "pause") b.pause = a.dataset.v === "1";
   if (a.dataset.bact === "file") {
     const info = await api("pick_banner");
     if (!info) return;
