@@ -33,7 +33,8 @@ def app_dir() -> str:
 
 
 def default_output_dir() -> str:
-    videos = os.path.join(os.path.expanduser("~"), "Videos")
+    # на Mac папка для видео — «Фильмы» (~/Movies)
+    videos = os.path.join(os.path.expanduser("~"), "Movies" if sys.platform == "darwin" else "Videos")
     base = videos if os.path.isdir(videos) else os.path.expanduser("~")
     return os.path.join(base, APP_NAME)
 

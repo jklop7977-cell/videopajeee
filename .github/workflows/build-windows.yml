@@ -1,14 +1,13 @@
-name: Сборка SlopMaker.exe
+name: Сборка SlopMaker (Windows и Mac)
 
 on:
   push:
   workflow_dispatch:
 
 jobs:
+  # ------------------------------------------------------------------ Windows
   windows:
     runs-on: windows-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -74,13 +73,95 @@ jobs:
           Get-Content "$env:APPDATA\SlopMaker\slopmaker.log" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { exit 1 }
 
+  # ------------------------------------------------------------------ Mac
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: apple-silicon
+          - runner: macos-15-intel
+            arch: intel
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.arch == 'intel' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Зависимости
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-speech.txt pyinstaller pillow
+      - name: Сборка SlopMaker.app
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name SlopMaker
+          --osx-bundle-identifier app.slopmaker
+          --icon assets/icon.png --add-data "assets:assets" --add-data "ui:ui"
+          --collect-all webview --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all yt_dlp_ejs
+          --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime
+          --collect-all av --collect-all tokenizers app.py
+
+      - name: Проверка — окно открывается из SlopMaker.app
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          SLOP_SELFTEST=1 ./dist/SlopMaker.app/Contents/MacOS/SlopMaker; code=$?
+          echo "Код выхода (окно): $code"
+          cat "$HOME/Library/Application Support/SlopMaker/slopmaker.log" || true
+          exit $code
+
+      - name: Проверка — монтаж с надписями (шрифты)
+        timeout-minutes: 5
+        run: |
+          SLOP_SELFTEST=render ./dist/SlopMaker.app/Contents/MacOS/SlopMaker; code=$?
+          echo "Код выхода (render): $code"
+          cat "$HOME/Library/Application Support/SlopMaker/slopmaker.log" || true
+          exit $code
+
+      - name: Проверка — распознавание речи
+        timeout-minutes: 15
+        run: |
+          say --data-format=LEI16@16000 -o speech.wav "Hello friends. Today we are testing automatic subtitles in the slop maker application."
+          SLOP_SELFTEST=speech SLOP_SPEECH_WAV="$PWD/speech.wav" ./dist/SlopMaker.app/Contents/MacOS/SlopMaker; code=$?
+          echo "Код выхода (speech): $code"
+          cat "$HOME/Library/Application Support/SlopMaker/slopmaker.log" || true
+          exit $code
+
+      - name: Упаковка в .dmg
+        run: |
+          mkdir -p dmg
+          cp -R dist/SlopMaker.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "SlopMaker" -srcfolder dmg -ov -format UDZO "SlopMaker-mac-${{ matrix.arch }}.dmg"
+          ls -la *.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SlopMaker-mac-${{ matrix.arch }}
+          path: SlopMaker-mac-${{ matrix.arch }}.dmg
+
+  # ------------------------------------------------------------------ выкладка
+  release:
+    needs: [windows, mac]
+    if: always() && needs.windows.result == 'success' && (github.ref == 'refs/heads/claude/kind-albattani-4257te' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
       - name: Выложить в Releases
-        if: github.ref == 'refs/heads/claude/kind-albattani-4257te' || github.event_name == 'workflow_dispatch'
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest dist/SlopMaker.exe --target "$GITHUB_SHA" --latest \
+          ls -laR out
+          files=$(find out -type f \( -name "*.exe" -o -name "*.dmg" \))
+          gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create latest $files --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "SlopMaker — последняя сборка" \
-            --notes "Скачайте SlopMaker.exe и запустите. Установка не нужна. Собрано из ${GITHUB_SHA::7}."
+            --notes "Windows: SlopMaker.exe — запустите, установка не нужна.
+          Mac (M1–M4): SlopMaker-mac-apple-silicon.dmg. Mac на Intel: SlopMaker-mac-intel.dmg.
+          На Mac: откройте .dmg, перетащите SlopMaker в «Программы». При первом запуске: правый клик по SlopMaker → «Открыть» (или Системные настройки → Конфиденциальность и безопасность → «Всё равно открыть»).
+          Собрано из ${GITHUB_SHA::7}."
