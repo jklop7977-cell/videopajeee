@@ -8,4 +8,5 @@ if [ ! -x .venv/bin/python ]; then
 fi
 .venv/bin/python -m pip install -q --upgrade pip
 .venv/bin/python -m pip install -q --upgrade -r requirements.txt
+.venv/bin/python -m pip install -q --upgrade -r requirements-speech.txt || echo "Субтитры по речи недоступны, остальное работает"
 exec .venv/bin/python app.py

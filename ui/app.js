@@ -57,6 +57,10 @@ let REDIRECT = "";
 let LOG_N = 0;
 let ACCOUNTS = [];
 let LAST = { jobs: [], uploads: [] };
+let FONTS = [];       // [{family, file}]
+let SPEECH = true;    // установлен ли модуль распознавания речи
+let MODELS = [];
+let PRESETS = [];
 let saveTimer = null, savePromise = Promise.resolve();
 
 // ------------------------------------------------------------ тосты и модалки
@@ -112,7 +116,7 @@ function flushSave() {
 function setVal(k, v, rerender = true) {
   S[k] = v;
   scheduleSave();
-  if (rerender) { renderSegs(); renderModeParams(); renderSide(); }
+  if (rerender) { renderSegs(); renderModeParams(); renderSide(); renderSchedule(); }
 }
 
 // привязка полей с data-k
@@ -133,6 +137,8 @@ document.addEventListener("input", (e) => {
   S[k] = v;
   scheduleSave();
   if (el.dataset.live !== undefined) { renderSide(); renderModeParams(true); }
+  const sh = el.dataset.k && $(`[data-showk="${el.dataset.k}"]`);
+  if (sh) sh.textContent = showkText(el.dataset.k, S[el.dataset.k]);
   if (k === "tt_caption" || k === "tt_hashtags") renderCaptionExample();
   if (k === "seg_seconds") $("#ranges-x") && ($("#ranges-x").textContent = secsLabel(S.seg_seconds));
 });
@@ -146,6 +152,14 @@ document.addEventListener("click", (e) => {
   setVal(b.dataset.seg, b.dataset.v);
   if (b.dataset.seg === "tt_distribution") renderCaptionExample();
 });
+function showkText(k, v) {
+  if (k === "sub_box_opacity") return v + "%";
+  if (k === "sub_offset") return (v > 0 ? "+" : "") + v + "%";
+  return String(v);
+}
+function fillShowk(root = document) {
+  for (const el of $$("[data-showk]", root)) el.textContent = showkText(el.dataset.showk, S[el.dataset.showk]);
+}
 function renderSegs() {
   for (const b of $$("[data-seg]")) b.classList.toggle("on", String(S[b.dataset.seg]) === b.dataset.v);
 }
@@ -162,6 +176,7 @@ function renderModeParams(keepFocus = false) {
       parts: `<span>Разделить на</span>${parts}<span>равных частей</span>`,
       both: `${parts}<span>отрывков по</span>${secs}<span>сек</span><label class="check"><input type="checkbox" data-k="both_spread"><span>по всему видео</span></label>`,
       ranges: `<span>Каждая строка ниже — отдельный ролик</span>`,
+      best: `${parts}<span>лучших моментов по</span>${secs}<span>сек</span>`,
     }[mode] || "";
     box.dataset.mode = mode;
     fillForm(box);
@@ -201,7 +216,34 @@ function renderPhone() {
     const vid = isVideoPath(b.path);
     return `<div class="bn${vid ? " vid" : ""}" style="top:${y / H * 100}%; width:${Math.max(14, Number(b.width_pct) || 80)}%">${vid ? "▶ " : ""}${esc(label)}</div>`;
   }).join("");
-  ph.innerHTML = (mainFirst ? mainZone + fillZone : fillZone + mainZone) + bns;
+  const yFor = (pos, off = 0) => {
+    let y;
+    if (pos === "top") y = mainTop + mainH * 0.16;
+    else if (pos === "bottom") y = mainTop + mainH * 0.84;
+    else if (pos === "center") y = mainTop + mainH / 2;
+    else if (pos === "seam") y = seam;
+    else y = 50;
+    return Math.max(5, Math.min(95, y + Number(off || 0)));
+  };
+  const k = 154 / 1080;
+  let extra = "";
+  if (S.sub_enabled) {
+    const sample = ["ВОТ", "ТАК", "БУДУТ", "ВЫГЛЯДЕТЬ", "СУБТИТРЫ", "ПОД", "РЕЧЬ", "ВИДЕО"].slice(0, Math.max(1, Math.min(8, +S.sub_words || 3)));
+    const words = sample.map((w, i) => {
+      const t = S.sub_upper ? w : w.charAt(0) + w.slice(1).toLowerCase();
+      return i === 1 && S.sub_hl ? `<span style="color:${esc(S.sub_hl_color)}">${esc(t)}</span>` : esc(t);
+    }).join(" ");
+    const size = Math.max(5, S.sub_size * k);
+    const ol = Math.max(0.5, S.sub_outline * k);
+    const boxCss = S.sub_box ? `background:${hexA(S.sub_box_color, S.sub_box_opacity)};padding:1px 3px;border-radius:2px;` :
+      `-webkit-text-stroke:${ol}px ${esc(S.sub_outline_color)};paint-order:stroke fill;text-shadow:${S.sub_shadow * k}px ${S.sub_shadow * k}px 0 rgba(0,0,0,.6);`;
+    extra += `<div class="cap" style="top:${yFor(S.sub_position, S.sub_offset)}%;font-family:'${esc(S.sub_font)}',sans-serif;font-size:${size}px;color:${esc(S.sub_color)};${boxCss}">${words}</div>`;
+  }
+  if (S.hook_enabled) {
+    const txt = String(S.hook_text || "").replace("{title}", "Название видео").replace("{part}", "1").replace("{total}", "5");
+    extra += `<div class="hook" style="top:${yFor(S.hook_position)}%;font-family:'${esc(S.sub_font)}',sans-serif;font-size:${Math.max(5, S.hook_size * k)}px;color:${esc(S.hook_color)};background:${esc(S.hook_bg_color)}">${esc(txt)}</div>`;
+  }
+  ph.innerHTML = (mainFirst ? mainZone + fillZone : fillZone + mainZone) + bns + extra;
   $("#frame-size").textContent = `${S.out_width} × ${S.out_height}`;
   $("#frame-facts").innerHTML = [
     ["Доля экрана", filler ? `${ratio} / ${100 - ratio}` : "100% основное"],
@@ -211,12 +253,18 @@ function renderPhone() {
   ].map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("");
 }
 
+function hexA(hex, opacity) {
+  const h = String(hex || "#000000").replace("#", "");
+  const n = parseInt(h.length === 6 ? h : "000000", 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${Math.max(0, Math.min(100, +opacity || 0)) / 100})`;
+}
 function modeSummary() {
   const x = secsLabel(S.seg_seconds);
   return {
     length: `По ${x}`, parts: `${S.parts} равных частей`,
     both: `${S.parts} отрывков по ${x}${S.both_spread ? ", по всему видео" : ""}`,
     ranges: `Свои моменты${S.ranges_split ? `, дорезка по ${x}` : ""}`,
+    best: `${S.parts} лучших моментов по ${x}`,
   }[S.split_mode] || "";
 }
 
@@ -228,9 +276,12 @@ function renderSide() {
   const bmode = S.banner_mode === "source" ? "по таймкоду исходника" : "в каждом ролике";
   const rows = [
     ["cut", "Нарезка", S.split_mode === "ranges" || !(+S.skip_start || +S.skip_end) ? modeSummary() : `${modeSummary()} · пропуск ${fmtTime(+S.skip_start || 0)} / ${fmtTime(+S.skip_end || 0)}`],
+    ["subs", "Субтитры", !S.sub_enabled ? "Выключены" : !SPEECH ? "Нет модуля распознавания речи" :
+      `${S.sub_font} · ${S.sub_words} сл. · модель ${S.sub_model}${S.sub_translate ? " · перевод на англ." : ""}`],
+    ["texts", "Надписи", [S.hook_enabled ? "заголовок в начале" : "", (S.texts || []).length ? `${S.texts.length} своих` : ""].filter(Boolean).join(" · ") || "Нет надписей"],
     ["filler", "Сдвг-видео", fillerTxt],
     ["banners", "Баннеры", (S.banners || []).length ? `${S.banners.length} шт. · ${bmode}` : "Нет баннеров"],
-    ["publish", "Публикация в TikTok", accOn ? `${accOn} акк. · ${S.tt_auto ? "авто" : "вручную"} · ${S.tt_distribution === "all" ? "во все" : "по очереди"}` : "Аккаунты не подключены"],
+    ["publish", "Публикация в TikTok", accOn ? `${accOn} акк. · ${S.tt_auto ? "авто" : "вручную"} · ${S.tt_distribution === "all" ? "во все" : "по очереди"} · ${S.tt_schedule === "slots" ? "в " + S.tt_slots : "пауза " + S.tt_interval + " мин"}` : "Аккаунты не подключены"],
     ["quality", "Качество", `${S.out_width}p · ${QUALITY[S.crf] || "CRF " + S.crf} · ${S.fps} кадров · до ${S.max_height}p с YouTube`],
     ["output", "Сохранение", `${shortPath(S.output_dir)} · одновременно ${S.parallel}`],
   ];
@@ -290,7 +341,59 @@ const DRAWERS = {
       <div class="field"><label class="field-label" for="d-crf">Качество</label><select id="d-crf" data-k="crf" data-num><option value="18">Максимальное</option><option value="20">Высокое</option><option value="23">Среднее</option><option value="26">Экономное</option></select></div>
     </div>
     <div class="field"><label class="field-label" for="d-preset">Скорость обработки</label><select id="d-preset" data-k="preset"><option value="ultrafast">Очень быстро (файлы больше)</option><option value="veryfast">Быстро</option><option value="fast">Средне</option><option value="medium">Медленно (файлы меньше)</option></select></div>
-    <div class="field"><label class="field-label" for="d-mh">Качество скачивания с YouTube</label><select id="d-mh" data-k="max_height" data-num><option value="720">720p</option><option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">4K</option></select></div>`],
+    <div class="field"><label class="field-label" for="d-mh">Качество скачивания с YouTube</label><select id="d-mh" data-k="max_height" data-num><option value="720">720p</option><option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">4K</option></select></div>
+    <label class="switch-row"><span>Проверять готовые ролики (звук, длина, чёрный экран, тишина)</span><input type="checkbox" class="switch" data-k="qc_enabled"></label>
+    <p class="note">Перед публикацией в TikTok ролик проверяется всегда: размер, видео, длина для аккаунта.</p>`],
+  subs: ["Субтитры", () => `
+    <label class="switch-row"><span>Субтитры по речи</span><input type="checkbox" class="switch" data-k="sub_enabled" data-live></label>
+    ${SPEECH ? "" : `<div class="sub-warn">Модуль распознавания речи не установлен. Скачайте свежий SlopMaker.exe или запустите через «Запустить.bat».</div>`}
+    <div class="grid2">
+      <div class="field"><label class="field-label" for="d-model">Распознавание</label><select id="d-model" data-k="sub_model">${MODELS.map(([k, v]) => `<option value="${k}">${k} — ${esc(v)}</option>`).join("")}</select></div>
+      <div class="field"><label class="field-label" for="d-lang">Язык речи</label><select id="d-lang" data-k="sub_lang">${[["auto", "Определить сам"], ["ru", "Русский"], ["en", "Английский"], ["uk", "Украинский"], ["kk", "Казахский"], ["de", "Немецкий"], ["es", "Испанский"], ["fr", "Французский"], ["tr", "Турецкий"]].map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
+    </div>
+    <label class="check"><input type="checkbox" data-k="sub_translate"><span>Перевести субтитры на английский</span></label>
+    <div class="field"><span class="field-label">Шрифт</span>
+      <div class="pick"><select data-k="sub_font" data-live style="flex:1">${FONTS.map((f) => `<option value="${esc(f.family)}" style="font-family:'${esc(f.family)}'">${esc(f.family)}</option>`).join("")}</select><button class="btn ghost small" id="btn-add-font">+ Свой</button></div></div>
+    <div class="field"><span class="field-label">Размер</span><div class="range-row"><input type="range" min="36" max="150" data-k="sub_size" data-live aria-label="Размер"><b data-showk="sub_size"></b></div></div>
+    <div class="field"><span class="field-label">Слов в строке</span><div class="range-row"><input type="range" min="1" max="6" data-k="sub_words" data-live aria-label="Слов в строке"><b data-showk="sub_words"></b></div></div>
+    <div class="colors">
+      <div class="field"><span class="field-label">Текст</span><input type="color" class="color" data-k="sub_color" data-live></div>
+      <div class="field"><span class="field-label">Текущее слово</span><input type="color" class="color" data-k="sub_hl_color" data-live></div>
+      <div class="field"><span class="field-label">Обводка</span><input type="color" class="color" data-k="sub_outline_color" data-live></div>
+      <div class="field"><span class="field-label">Плашка</span><input type="color" class="color" data-k="sub_box_color" data-live></div>
+    </div>
+    <label class="check"><input type="checkbox" data-k="sub_hl" data-live><span>Подсвечивать слово, которое сейчас звучит</span></label>
+    <label class="check"><input type="checkbox" data-k="sub_upper" data-live><span>ЗАГЛАВНЫМИ БУКВАМИ</span></label>
+    <label class="check"><input type="checkbox" data-k="sub_box" data-live><span>Плашка под текстом вместо обводки</span></label>
+    <div class="grid2">
+      <div class="field"><span class="field-label">Толщина обводки</span><div class="range-row"><input type="range" min="0" max="16" data-k="sub_outline" data-live aria-label="Обводка"><b data-showk="sub_outline"></b></div></div>
+      <div class="field"><span class="field-label">Плашка, непрозрачность</span><div class="range-row"><input type="range" min="10" max="100" step="5" data-k="sub_box_opacity" data-live aria-label="Плашка"><b data-showk="sub_box_opacity"></b></div></div>
+    </div>
+    <div class="field"><span class="field-label">Где</span>
+      <div class="seg block small"><button data-seg="sub_position" data-v="top">Верх</button><button data-seg="sub_position" data-v="center">Центр</button><button data-seg="sub_position" data-v="seam">Стык</button><button data-seg="sub_position" data-v="bottom">Низ</button><button data-seg="sub_position" data-v="frame">Кадр</button></div></div>
+    <div class="field"><span class="field-label">Сдвиг вверх / вниз</span><div class="range-row"><input type="range" min="-30" max="30" data-k="sub_offset" data-live aria-label="Сдвиг"><b data-showk="sub_offset"></b></div></div>
+    <div class="field"><span class="field-label">Появление</span>
+      <div class="seg block small"><button data-seg="sub_anim" data-v="pop">Прыжок</button><button data-seg="sub_anim" data-v="fade">Плавно</button><button data-seg="sub_anim" data-v="none">Сразу</button></div></div>
+    <label class="check"><input type="checkbox" data-k="sub_hide_on_banner"><span>Прятать субтитры, пока идёт реклама</span></label>
+    <p class="note">Речь распознаётся на этом компьютере, без интернета. Модель скачивается один раз. «small» хорошо понимает русский; первая нарезка видео длиной в час может занять 10–20 минут, повторная — мгновенно.</p>`],
+  texts: ["Надписи", () => `
+    <label class="switch-row"><span>Заголовок в начале ролика</span><input type="checkbox" class="switch" data-k="hook_enabled" data-live></label>
+    <div class="field"><label class="field-label" for="d-hook">Текст заголовка</label><input id="d-hook" data-k="hook_text" data-live spellcheck="false">
+      <span class="hint">{title} — название видео · {part} — номер части · {total} — всего частей</span></div>
+    <div class="grid2">
+      <div class="field"><label class="field-label" for="d-hookd">Сколько секунд</label><input id="d-hookd" class="num" style="width:100%" data-k="hook_duration"></div>
+      <div class="field"><span class="field-label">Размер</span><div class="range-row"><input type="range" min="30" max="120" data-k="hook_size" data-live aria-label="Размер заголовка"><b data-showk="hook_size"></b></div></div>
+    </div>
+    <div class="colors">
+      <div class="field"><span class="field-label">Текст</span><input type="color" class="color" data-k="hook_color" data-live></div>
+      <div class="field"><span class="field-label">Плашка</span><input type="color" class="color" data-k="hook_bg_color" data-live></div>
+    </div>
+    <div class="field"><span class="field-label">Где</span>
+      <div class="seg block small"><button data-seg="hook_position" data-v="top">Верх</button><button data-seg="hook_position" data-v="center">Центр</button><button data-seg="hook_position" data-v="seam">Стык</button><button data-seg="hook_position" data-v="bottom">Низ</button></div></div>
+    <div class="field"><span class="field-label">Свои надписи</span></div>
+    <div id="text-list" style="display:flex;flex-direction:column;gap:10px"></div>
+    <button class="btn accent wide" id="btn-add-text">+ Добавить надпись</button>
+    <p class="note">Например, «Подпишись!» на 80% ролика или «Часть {part}» в начале. Время можно писать в секундах, мм:сс или процентах. Шрифт — как у субтитров.</p>`],
   output: ["Сохранение", () => `
     <div class="field"><label class="field-label" for="d-out">Куда сохранять ролики</label>
       <div class="pick"><input id="d-out" data-k="output_dir" spellcheck="false"><button class="btn ghost small" data-pick="output_dir">Обзор</button><button class="btn ghost small" data-open="output_dir">Открыть</button></div></div>
@@ -306,12 +409,19 @@ function openDrawer(id) {
   openDrawerId = id;
   $("#drawer-title").textContent = d[0];
   $("#drawer-body").innerHTML = d[1]();
+  // панель открывается под макетом кадра, чтобы превью было видно во время настройки
+  const sb = $(".side-body");
+  sb.scrollTop = 0;
+  const fw = $(".frame-wrap");
+  $("#drawer").style.top = (fw.offsetTop + fw.offsetHeight + 12) + "px";
   $("#drawer").hidden = false;
   fillForm($("#drawer-body"));
   renderSegs();
   if (id === "quality") $("#d-res").value = `${S.out_width}x${S.out_height}`;
   if (id === "banners") renderBanners();
   if (id === "filler") updateRatio();
+  if (id === "texts") renderTexts();
+  fillShowk($("#drawer-body"));
   renderSide();
 }
 function closeDrawer() { $("#drawer").hidden = true; openDrawerId = null; }
@@ -413,11 +523,13 @@ function renderBanners() {
         <button class="icon-btn" data-bact="dup" aria-label="Копия" title="Копия на следующий таймкод">${icon("film")}</button>
         <button class="icon-btn" data-bact="del" aria-label="Удалить">${icon("trash")}</button></div>
       <div class="grid2">
-        <div class="field"><span class="field-label">Показать с</span><input class="time" style="width:100%" data-bk="start" value="${esc(typeof b.start === "number" ? fmtTime(b.start) : b.start)}"></div>
+        <div class="field"><span class="field-label">Показать с (сек, мм:сс или %)</span><input class="time" style="width:100%" data-bk="start" value="${esc(b.start_pct >= 0 && typeof b.start === "number" ? b.start_pct + "%" : typeof b.start === "number" ? fmtTime(b.start) : b.start)}"></div>
         <div class="field"><span class="field-label">Секунд${vid && m.info && m.info.duration ? ` · видео ${Math.round(m.info.duration)} с` : ""}</span><input class="num" style="width:100%" data-bk="duration" value="${esc(b.duration)}"></div>
       </div>
       <div class="field"><span class="field-label">Где</span><select data-bk="position">${Object.entries(POS).map(([k, v]) => `<option value="${k}"${b.position === k ? " selected" : ""}>${v}</option>`).join("")}</select></div>
       <div class="field"><span class="field-label">Ширина</span><div class="range-row"><input type="range" min="10" max="100" data-bk="width_pct" value="${esc(b.width_pct)}"><b data-show="width_pct">${esc(b.width_pct)}%</b></div></div>
+      <div class="field"><span class="field-label">Группа ротации (необязательно)</span><input data-bk="group" value="${esc(b.group || "")}" placeholder="например: впн" spellcheck="false">
+        <span class="hint">Баннеры одной группы чередуются: в 1-й ролик первый, во 2-й второй… Удобно для разных рекламодателей и промокодов.</span></div>
       ${video}
     </div>`;
   }).join("") || `<div class="empty small">Баннеров нет. Добавьте рекламное видео на зелёном фоне или картинку и укажите, когда показывать.</div>`;
@@ -479,6 +591,7 @@ function jobActions(j) {
   const a = [];
   if (j.key === "done") a.push(["open", "folder", "Открыть папку"]);
   if (j.key === "failed") a.push(["error", "info", "Что пошло не так"]);
+  if (j.key === "done" && j.warnings && j.warnings.length) a.push(["warnings", "info", "Предупреждения проверки"]);
   if (j.key === "failed" || j.key === "cancelled") a.push(["retry", "retry", "Повторить"]);
   if (["queued", "download", "cut"].includes(j.key)) a.push(["cancel", "stop", "Отменить"]);
   if (["done", "failed", "cancelled"].includes(j.key)) a.push(["remove", "x", "Убрать из списка"]);
@@ -513,9 +626,10 @@ function renderJobs(jobs) {
     if (j.title !== prev.title) { r.title.textContent = j.title; r.title.title = j.title; }
     const cs = `${j.key}|${j.done}|${j.total}|${j.total ? "" : Math.round(j.progress * 100)}`;
     if (cs !== prev.cs) r.clips.innerHTML = clipsHtml(j);
-    const meta = [j.detail, j.mode].filter(Boolean).join(" · ");
+    const meta = [j.detail, j.mode].filter(Boolean).join(" · ") + (j.warnings && j.warnings.length ? ` · ⚠ ${j.warnings.length}` : "");
     if (meta !== prev.meta) r.meta.textContent = meta;
-    if (j.key !== prev.key) { r.pill.className = "pill " + j.key; r.act.innerHTML = jobActions(j); }
+    const wn = (j.warnings || []).length;
+    if (j.key !== prev.key || wn !== (prev.warnings || []).length) { r.pill.className = "pill " + j.key; r.act.innerHTML = jobActions(j); }
     if (j.label !== prev.label) r.pill.textContent = j.label;
     const pct = j.key === "queued" || j.key === "cancelled" ? "—" : `${Math.round(j.progress * 100)}%`;
     if (pct !== prev.pct) r.pct.textContent = pct;
@@ -531,6 +645,10 @@ function renderJobs(jobs) {
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-job]");
   if (!b) return;
+  if (b.dataset.act === "warnings") {
+    const j = LAST.jobs.find((x) => x.id === Number(b.dataset.job));
+    return showText("Проверка роликов", (j && j.warnings || []).join("\n") || "Всё в порядке");
+  }
   const r = await api("job_action", Number(b.dataset.job), b.dataset.act);
   if (b.dataset.act === "error" && r) showText("Что пошло не так", r);
   if (b.dataset.act === "open" && !r) toast("Папка не найдена", true);
@@ -650,7 +768,7 @@ function keysModal(thenConnect = false) {
   modal("Ключи TikTok API", `
     <ol class="steps">
       <li>Откройте developers.tiktok.com → Manage apps → Connect an app.</li>
-      <li>Добавьте Login Kit (платформа Desktop) и Content Posting API с Direct Post. Скоупы: user.info.basic, video.upload, video.publish.</li>
+      <li>Добавьте Login Kit (платформа Desktop) и Content Posting API с Direct Post. Скоупы: user.info.basic, video.upload, video.publish, video.list.</li>
       <li>В Login Kit впишите Redirect URI из поля ниже.</li>
       <li>Скопируйте сюда Client key и Client secret.</li>
     </ol>
@@ -692,7 +810,8 @@ async function connect() {
 function showPage(p) {
   for (const b of $$(".rail-btn")) b.classList.toggle("active", b.dataset.page === p);
   for (const s of $$(".page")) s.hidden = s.id !== "page-" + p;
-  if (p === "publish") { renderAccounts(); renderCaptionExample(); }
+  if (p === "publish") { renderAccounts(); renderCaptionExample(); renderSchedule(); }
+  if (p === "stats") renderStatsAccounts();
 }
 let polling = false;
 async function poll() {
@@ -739,6 +858,53 @@ function wire() {
     if (r.ok) { toast(`Добавлено в очередь: ${r.added}`); poll(); } else if (r.error) toast(r.error, true);
   });
   $("#btn-clear").addEventListener("click", () => api("clear_finished").then(poll));
+  $("#btn-list").addEventListener("click", async () => {
+    const txt = await api("import_links");
+    if (!txt) return;
+    const t = $("#urls");
+    t.value = (t.value.trim() ? t.value.trim() + "\n" : "") + txt.trim();
+    autoGrow(t);
+    toast(`Загружено строк: ${txt.trim().split(/\r?\n/).filter((x) => x.trim()).length}. Нажмите «Нарезать».`);
+  });
+  $("#preset").addEventListener("change", async (e) => {
+    if (!e.target.value) return;
+    await flushSave();
+    const r = await api("preset_load", e.target.value);
+    if (!r.ok) return toast(r.error, true);
+    await applyLoaded(r);
+    toast("Пресет загружен: " + e.target.value);
+  });
+  $("#btn-preset-save").addEventListener("click", () => {
+    modal("Сохранить пресет", `<div class="field"><label class="field-label" for="p-name">Название</label><input id="p-name" value="${esc($("#preset").value)}" placeholder="например: ВПН + мыло + субтитры"></div>
+      <p class="note">В пресет попадают все настройки нарезки, оформления, баннеров, субтитров и публикации. Ключи TikTok не сохраняются.</p>`,
+      [{ text: "Отмена" }, { text: "Сохранить", cls: "accent", on: () => {
+        const name = $("#p-name").value;
+        flushSave().then(() => api("preset_save", name)).then((r) => {
+          if (!r.ok) return toast(r.error, true);
+          PRESETS = r.presets; renderPresets(r.name); toast("Пресет сохранён: " + r.name);
+        });
+      } }]);
+  });
+  $("#btn-preset-del").addEventListener("click", () => {
+    const name = $("#preset").value;
+    if (!name) return toast("Выберите пресет в списке");
+    modal("Удалить пресет?", `<p class="note">Пресет «${esc(name)}» будет удалён. Текущие настройки не изменятся.</p>`,
+      [{ text: "Отмена" }, { text: "Удалить", cls: "danger", on: () => { api("preset_delete", name).then((l) => { PRESETS = l; renderPresets(); }); } }]);
+  });
+  $("#btn-pub-log").addEventListener("click", async () => { if (!(await api("open_publications_log"))) toast("Пока ничего не опубликовано"); });
+  $("#btn-stats").addEventListener("click", async () => {
+    const id = $("#stats-acc").value;
+    if (!id) return toast("Сначала подключите аккаунт TikTok", true);
+    $("#btn-stats").disabled = true;
+    const r = await api("tt_stats", id);
+    $("#btn-stats").disabled = false;
+    if (!r.ok) return toast(r.error, true);
+    STATS_ROWS = r.rows; renderStats();
+  });
+  $("#btn-stats-csv").addEventListener("click", () => {
+    const a = ACCOUNTS.find((x) => x.open_id === $("#stats-acc").value);
+    api("tt_stats_export", STATS_ROWS, a ? a.title : "").then((p) => toast("Сохранено: " + p));
+  });
   $("#btn-clear-up").addEventListener("click", () => api("clear_finished").then(poll));
   $("#drawer-back").addEventListener("click", closeDrawer);
   $("#btn-keys").addEventListener("click", () => keysModal(false));
@@ -755,12 +921,114 @@ function wire() {
   });
 }
 
+// ------------------------------------------------------------ надписи
+function renderTexts() {
+  const box = $("#text-list");
+  if (!box) return;
+  const opt = (cur) => Object.entries({ top: "Верх", center: "Центр", seam: "Стык", bottom: "Низ", frame: "Центр кадра" })
+    .map(([k, v]) => `<option value="${k}"${cur === k ? " selected" : ""}>${v}</option>`).join("");
+  box.innerHTML = (S.texts || []).map((t, i) => `<div class="bcard" data-ti="${i}">
+      <div class="bcard-head"><input data-tk="text" value="${esc(t.text)}" placeholder="Текст надписи" style="flex:1" spellcheck="false">
+        <button class="icon-btn" data-tact="del" aria-label="Удалить надпись">${icon("trash")}</button></div>
+      <div class="grid2">
+        <div class="field"><span class="field-label">Показать с</span><input class="time" style="width:100%" data-tk="start" value="${esc(t.start)}"></div>
+        <div class="field"><span class="field-label">Секунд</span><input class="num" style="width:100%" data-tk="duration" value="${esc(t.duration)}"></div>
+      </div>
+      <div class="grid2">
+        <div class="field"><span class="field-label">Где</span><select data-tk="position">${opt(t.position)}</select></div>
+        <div class="field"><span class="field-label">Размер</span><input class="num" style="width:100%" data-tk="size" value="${esc(t.size)}"></div>
+      </div>
+      <div class="colors">
+        <div class="field"><span class="field-label">Текст</span><input type="color" class="color" data-tk="color" value="${esc(t.color)}"></div>
+        <div class="field"><span class="field-label">Плашка</span><input type="color" class="color" data-tk="box_color" value="${esc(t.box_color)}"></div>
+      </div>
+      <label class="check"><input type="checkbox" data-tk="box" ${t.box ? "checked" : ""}><span>С плашкой</span></label>
+    </div>`).join("") || `<div class="empty small">Своих надписей нет.</div>`;
+}
+document.addEventListener("input", (e) => {
+  const el = e.target.closest("[data-tk]");
+  if (!el) return;
+  const t = S.texts[Number(el.closest("[data-ti]").dataset.ti)];
+  t[el.dataset.tk] = el.type === "checkbox" ? el.checked : el.value;
+  scheduleSave(); renderSide();
+});
+document.addEventListener("click", (e) => {
+  if (e.target.closest("#btn-add-text")) {
+    S.texts = S.texts || [];
+    S.texts.push({ text: "Подпишись!", start: "80%", duration: 2.5, position: "bottom", size: 60, color: "#FFFFFF", box: true, box_color: "#FF2D55" });
+    renderTexts(); renderSide(); flushSave();
+    return;
+  }
+  const a = e.target.closest("[data-tact]");
+  if (a) { S.texts.splice(Number(a.closest("[data-ti]").dataset.ti), 1); renderTexts(); renderSide(); flushSave(); }
+});
+
+// ------------------------------------------------------------ шрифты
+function injectFonts() {
+  let st = $("#font-faces");
+  if (!st) { st = document.createElement("style"); st.id = "font-faces"; document.head.appendChild(st); }
+  st.textContent = FONTS.map((f) => `@font-face{font-family:'${f.family.replace(/'/g, "")}';src:url('fonts/${encodeURIComponent(f.file)}');}`).join("\n");
+}
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest("#btn-add-font")) return;
+  const r = await api("add_font");
+  if (!r.ok) { if (r.error) toast(r.error, true); return; }
+  FONTS = r.fonts; injectFonts();
+  S.sub_font = r.family; flushSave();
+  openDrawer("subs");
+  toast("Шрифт добавлен: " + r.family);
+});
+
+// ------------------------------------------------------------ пресеты
+function renderPresets(selected = "") {
+  const sel = $("#preset");
+  sel.innerHTML = `<option value="">Пресет…</option>` + PRESETS.map((p) => `<option value="${esc(p)}"${p === selected ? " selected" : ""}>${esc(p)}</option>`).join("");
+}
+async function applyLoaded(r) {
+  S = r.settings; FILLERS = r.fillers;
+  fillForm(); renderSegs(); renderModeParams(); renderSide();
+  $("#preview-line").textContent = r.preview || "";
+  if (openDrawerId) openDrawer(openDrawerId);
+}
+
+// ------------------------------------------------------------ расписание
+function renderSchedule() {
+  $("#sched-interval").hidden = S.tt_schedule === "slots";
+  $("#sched-slots").hidden = S.tt_schedule !== "slots";
+}
+
+// ------------------------------------------------------------ статистика
+let STATS_ROWS = [];
+function renderStatsAccounts() {
+  const sel = $("#stats-acc");
+  const cur = sel.value;
+  sel.innerHTML = ACCOUNTS.map((a) => `<option value="${esc(a.open_id)}"${a.open_id === cur ? " selected" : ""}>${esc(a.title)}</option>`).join("") || `<option value="">Нет аккаунтов</option>`;
+}
+function renderStats() {
+  const fmt = (n) => Number(n || 0).toLocaleString("ru-RU");
+  const sum = (k) => STATS_ROWS.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+  $("#stat-tiles").innerHTML = STATS_ROWS.length ? [["Роликов", STATS_ROWS.length], ["Просмотры", sum("views")], ["Лайки", sum("likes")],
+    ["Средне просмотров", Math.round(sum("views") / STATS_ROWS.length)]].map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${fmt(v)}</div></div>`).join("") : "";
+  $("#stats-table").innerHTML = STATS_ROWS.length ? `<tr><th>Дата</th><th>Ролик</th><th class="n">Просмотры</th><th class="n">Лайки</th><th class="n">Комм.</th><th class="n">Репосты</th></tr>` +
+    STATS_ROWS.map((r) => `<tr><td>${esc(r.date)}</td><td class="t">${esc(r.title || "—")}</td><td class="n">${fmt(r.views)}</td><td class="n">${fmt(r.likes)}</td><td class="n">${fmt(r.comments)}</td><td class="n">${fmt(r.shares)}</td></tr>`).join("") : "";
+  $("#stats-empty").hidden = STATS_ROWS.length > 0;
+  $(".table-wrap").hidden = !STATS_ROWS.length;
+  $("#btn-stats-csv").disabled = !STATS_ROWS.length;
+}
+
 async function boot() {
   wire();
   const init = await api("init");
   S = init.settings;
   FILLERS = init.fillers;
   REDIRECT = init.redirect;
+  FONTS = init.fonts || [];
+  SPEECH = init.speech !== false;
+  MODELS = init.models || [];
+  PRESETS = init.presets || [];
+  injectFonts();
+  renderPresets();
+  renderStats();
   fillForm();
   renderSegs();
   renderModeParams();

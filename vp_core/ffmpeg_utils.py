@@ -116,7 +116,7 @@ def make_thumb(path: str, at: float = 0.0) -> str:
             pass
 
 
-def run_ffmpeg(args, total_seconds, on_progress=None, cancel_event=None):
+def run_ffmpeg(args, total_seconds, on_progress=None, cancel_event=None, cwd=None):
     """Запускает ffmpeg; on_progress(доля 0..1). Бросает RuntimeError с хвостом лога при ошибке."""
     cmd = [ffmpeg_path()] + list(args[1:] if args and args[0] == "ffmpeg" else args)
     cmd[1:1] = ["-nostdin", "-progress", "pipe:1", "-nostats"]
@@ -125,6 +125,7 @@ def run_ffmpeg(args, total_seconds, on_progress=None, cancel_event=None):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.DEVNULL,
+        cwd=cwd,
         **popen_kwargs(),
     )
     tail = deque(maxlen=25)

@@ -25,7 +25,7 @@ from .config import app_dir
 AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/"
 TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/"
 API = "https://open.tiktokapis.com/v2"
-SCOPES = "user.info.basic,video.upload,video.publish"
+SCOPES = "user.info.basic,video.upload,video.publish,video.list"
 
 PRIVACY_LEVELS = [
     ("PUBLIC_TO_EVERYONE", "Всем"),
@@ -299,6 +299,13 @@ def fill_profile(acc: Account):
         acc.name = acc.name or ci.get("creator_nickname") or ""
     except TikTokError:
         pass
+
+
+def list_videos(acc: Account, count: int = 20) -> list[dict]:
+    """Последние ролики аккаунта со статистикой (нужен доступ video.list)."""
+    fields = "id,title,create_time,share_url,duration,view_count,like_count,comment_count,share_count"
+    d = _api("POST", f"/video/list/?fields={fields}", acc.access_token, {"max_count": max(1, min(20, count))})
+    return d.get("videos") or []
 
 
 def creator_info(acc: Account) -> dict:

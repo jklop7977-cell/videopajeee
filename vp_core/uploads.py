@@ -2,6 +2,8 @@
 ролику с паузой между публикациями."""
 from __future__ import annotations
 
+import csv
+import datetime as dt
 import itertools
 import os
 import re
@@ -9,11 +11,52 @@ import threading
 import time
 
 from . import tiktok
+from .config import app_dir
+from .qc import check_for_upload
 
 _ids = itertools.count(1)
 
 QUEUED, WAITING, RUNNING, DONE, FAILED, CANCELLED = (
     "В очереди", "Ждёт паузу", "Загрузка", "Готово", "Ошибка", "Отменено")
+
+def parse_slots(text: str):
+    """«10:00, 14:30, 19:00» → [(10,0), (14,30), (19,0)]"""
+    out = set()
+    for m in re.finditer(r"(\d{1,2})[:.](\d{2})", text or ""):
+        h, mi = int(m.group(1)), int(m.group(2))
+        if 0 <= h < 24 and 0 <= mi < 60:
+            out.add((h, mi))
+    return sorted(out)
+
+
+def next_slot(after: float, slots) -> float:
+    """Ближайшее время из списка слотов не раньше after (по местному времени)."""
+    if not slots:
+        return after
+    base = dt.datetime.fromtimestamp(after)
+    for day in range(0, 8):
+        d = (base + dt.timedelta(days=day)).date()
+        for h, mi in slots:
+            t = dt.datetime(d.year, d.month, d.day, h, mi).timestamp()
+            if t >= after:
+                return t
+    return after
+
+
+def log_publication(task, acc, status: str):
+    """Строка в журнал публикаций (CSV в папке настроек, открывается в Excel)."""
+    path = os.path.join(app_dir(), "publications.csv")
+    new = not os.path.exists(path)
+    try:
+        with open(path, "a", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f, delimiter=";")
+            if new:
+                w.writerow(["Дата", "Аккаунт", "Ролик", "Подпись", "Статус", "publish_id"])
+            w.writerow([time.strftime("%Y-%m-%d %H:%M"), acc.title if acc else task.account_title,
+                        os.path.basename(task.path), task.caption, status, task.publish_id])
+    except OSError:
+        pass
+
 
 _PART_RE = re.compile(r"^(?P<title>.*?)\s*-\s*часть\s*(?P<n>\d+)$", re.IGNORECASE)
 
@@ -37,6 +80,7 @@ class UploadTask:
         self.detail = ""
         self.progress = 0.0
         self.error = ""
+        self.publish_id = ""
         self.cancel_event = threading.Event()
         self.thread = None
 
@@ -47,7 +91,7 @@ class UploadTask:
 
 class UploadManager:
     def __init__(self, store: tiktok.AccountStore, creds, log=print):
-        """creds() -> (client_key, client_secret, interval_minutes)"""
+        """creds() -> dict(key, secret, interval, schedule, slots)"""
         self.store = store
         self.creds = creds
         self.log = log
@@ -119,6 +163,8 @@ class UploadManager:
 
     def _tick(self):
         now = time.time()
+        cfg = self.creds()
+        slots = parse_slots(cfg.get("slots", "")) if cfg.get("schedule") == "slots" else []
         with self.lock:
             busy = {t.open_id for t in self.tasks if t.state == RUNNING}
             for t in self.tasks:
@@ -126,16 +172,22 @@ class UploadManager:
                     continue
                 busy.add(t.open_id)  # дальше по этому аккаунту — только после текущего
                 allowed = self.next_allowed.get(t.open_id, 0)
+                if slots and allowed == 0:
+                    # по расписанию: первый ролик аккаунта ждёт ближайшего слота
+                    allowed = self.next_allowed[t.open_id] = next_slot(now - 30, slots)
                 if now < allowed:
                     t.state = WAITING
-                    t.detail = "Следующая публикация в " + time.strftime("%H:%M", time.localtime(allowed))
+                    same_day = time.localtime(allowed).tm_yday == time.localtime(now).tm_yday
+                    t.detail = "Публикация в " + time.strftime("%H:%M" if same_day else "%d.%m %H:%M",
+                                                               time.localtime(allowed))
                     continue
                 t.state = RUNNING
                 t.thread = threading.Thread(target=self._run, args=(t,), daemon=True)
                 t.thread.start()
 
     def _run(self, t: UploadTask):
-        key, secret, interval_min = self.creds()
+        cfg = self.creds()
+        key, secret = cfg["key"], cfg["secret"]
         acc = self.store.get(t.open_id)
         try:
             if acc is None:
@@ -145,6 +197,15 @@ class UploadManager:
             t.detail = "Проверка входа…"
             if tiktok.refresh_if_needed(acc, key, secret):
                 self.store.save()
+            t.detail = "Проверка ролика…"
+            max_sec = None
+            try:
+                max_sec = int(tiktok.creator_info(acc).get("max_video_post_duration_sec") or 0) or None
+            except tiktok.TikTokError:
+                pass
+            problem = check_for_upload(t.path, max_sec)
+            if problem:
+                raise tiktok.TikTokError(f"Ролик не прошёл проверку: {problem}")
             t.detail = "Загрузка…"
 
             def prog(frac):
@@ -152,6 +213,7 @@ class UploadManager:
                 t.detail = f"Загрузка {frac * 100:.0f}%"
 
             pid = tiktok.upload_video(acc, t.path, t.caption, prog, t.cancel_event)
+            t.publish_id = pid
             t.detail = "TikTok обрабатывает…"
             st = tiktok.wait_status(acc, pid, t.cancel_event,
                                     on_status=lambda s: setattr(t, "detail", f"Статус: {s}"))
@@ -164,6 +226,7 @@ class UploadManager:
                 t.detail = {"PUBLISH_COMPLETE": "Опубликовано",
                             "SEND_TO_USER_INBOX": "Во входящих TikTok — опубликуйте в приложении"}.get(st, st)
                 self.log(f"[TikTok] {acc.title}: {os.path.basename(t.path)} — {t.detail}")
+                log_publication(t, acc, t.detail)
         except Exception as e:  # noqa: BLE001
             if t.cancel_event.is_set():
                 t.state = CANCELLED
@@ -176,4 +239,7 @@ class UploadManager:
         finally:
             with self.lock:
                 if t.state == DONE:
-                    self.next_allowed[t.open_id] = time.time() + max(0, float(interval_min)) * 60
+                    if cfg.get("schedule") == "slots" and parse_slots(cfg.get("slots", "")):
+                        self.next_allowed[t.open_id] = next_slot(time.time() + 60, parse_slots(cfg["slots"]))
+                    else:
+                        self.next_allowed[t.open_id] = time.time() + max(0, float(cfg["interval"])) * 60

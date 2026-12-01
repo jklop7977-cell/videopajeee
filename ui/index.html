@@ -24,6 +24,9 @@
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>
     <span class="badge" id="badge-publish" hidden></span>
   </button>
+  <button class="rail-btn" data-page="stats" aria-label="Статистика" title="Статистика">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+  </button>
   <button class="rail-btn" data-page="log" aria-label="Журнал" title="Журнал">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
   </button>
@@ -35,12 +38,19 @@
   <section class="page" id="page-cut">
     <header class="page-head">
       <h1>Нарезка</h1>
+      <div class="presets">
+        <label for="preset" class="sr">Пресет</label>
+        <select id="preset" title="Пресет: сохранённый набор всех настроек"><option value="">Пресет…</option></select>
+        <button class="btn ghost small" id="btn-preset-save" title="Сохранить текущие настройки как пресет">Сохранить</button>
+        <button class="icon-btn" id="btn-preset-del" title="Удалить выбранный пресет" aria-label="Удалить пресет"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+      </div>
       <span class="stats" id="cut-stats"></span>
     </header>
 
     <div class="url-row">
       <label for="urls" class="sr">Ссылки на YouTube</label>
       <textarea id="urls" rows="1" spellcheck="false" placeholder="Вставьте ссылку на YouTube (можно несколько, по одной на строку)"></textarea>
+      <button class="btn ghost" id="btn-list" title="Загрузить список ссылок из .txt файла">Список…</button>
       <button class="btn ghost" id="btn-files" title="Выбрать видео с компьютера">Файлы…</button>
       <button class="btn accent big" id="btn-cut">Нарезать</button>
     </div>
@@ -51,6 +61,7 @@
         <button data-seg="split_mode" data-v="parts">На части</button>
         <button data-seg="split_mode" data-v="both">N × X сек</button>
         <button data-seg="split_mode" data-v="ranges">Свои моменты</button>
+        <button data-seg="split_mode" data-v="best">Лучшие моменты</button>
       </div>
       <div class="mode-params" id="mode-params"></div>
     </div>
@@ -112,9 +123,21 @@
           <label class="field-label" for="tt_hashtags">Хэштеги</label>
           <input id="tt_hashtags" data-k="tt_hashtags" spellcheck="false">
         </div>
-        <div class="field inline">
+        <div class="field">
+          <span class="field-label">Когда выкладывать</span>
+          <div class="seg small">
+            <button data-seg="tt_schedule" data-v="interval">С паузой</button>
+            <button data-seg="tt_schedule" data-v="slots">По расписанию</button>
+          </div>
+        </div>
+        <div class="field inline" id="sched-interval">
           <label class="field-label" for="tt_interval">Пауза между постами в одном аккаунте</label>
           <div class="unit"><input id="tt_interval" data-k="tt_interval" class="num"><span>мин</span></div>
+        </div>
+        <div class="field" id="sched-slots">
+          <label class="field-label" for="tt_slots">Время публикаций (каждый аккаунт — один ролик в каждое время)</label>
+          <input id="tt_slots" data-k="tt_slots" spellcheck="false" placeholder="10:00, 14:00, 19:00">
+          <span class="hint">Программа должна быть открыта в это время.</span>
         </div>
         <div class="example" id="caption-example"></div>
         <button class="btn accent wide" id="btn-upload-files">Выложить готовые ролики…</button>
@@ -123,10 +146,26 @@
 
     <div class="list-head">
       <h2>Очередь публикаций</h2>
-      <button class="link" id="btn-clear-up">Убрать завершённые</button>
+      <div class="row-gap"><button class="link" id="btn-pub-log">Журнал публикаций (Excel)</button><button class="link" id="btn-clear-up">Убрать завершённые</button></div>
     </div>
     <div class="list" id="uploads"></div>
     <div class="empty small" id="uploads-empty">Пока ничего не публикуется.</div>
+  </section>
+
+  <!-- ============ СТАТИСТИКА ============ -->
+  <section class="page" id="page-stats" hidden>
+    <header class="page-head">
+      <h1>Статистика</h1>
+      <div class="row-gap">
+        <label for="stats-acc" class="sr">Аккаунт</label>
+        <select id="stats-acc"></select>
+        <button class="btn accent small" id="btn-stats">Обновить</button>
+        <button class="btn ghost small" id="btn-stats-csv" disabled>В Excel</button>
+      </div>
+    </header>
+    <div class="stat-tiles" id="stat-tiles"></div>
+    <div class="table-wrap"><table class="stats-table" id="stats-table"></table></div>
+    <div class="empty small" id="stats-empty">Выберите аккаунт и нажмите «Обновить»: покажу последние 20 роликов с просмотрами и лайками. Нужен доступ video.list в приложении TikTok.</div>
   </section>
 
   <!-- ============ ЖУРНАЛ ============ -->

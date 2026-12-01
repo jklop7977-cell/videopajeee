@@ -23,7 +23,9 @@ from .uploads import WAITING as U_WAITING
 TIME_FIELDS = {"seg_seconds", "skip_start", "skip_end", "min_tail"}
 
 _JOB_KEY = {QUEUED: "queued", DONE: "done", FAILED: "failed", CANCELLED: "cancelled"}
-_PHASE = {"download": ("download", "Скачивание"), "probe": ("download", "Анализ"), "cut": ("cut", "Нарезка")}
+_PHASE = {"download": ("download", "Скачивание"), "probe": ("download", "Анализ"), "speech": ("speech", "Речь"),
+          "cut": ("cut", "Нарезка")}
+PRESET_SKIP = {"tt_client_key", "tt_client_secret", "tt_port", "theme"}
 _UP_KEY = {U_RUNNING: "upload", U_DONE: "done", U_FAILED: "failed", U_CANCELLED: "cancelled", U_WAITING: "wait"}
 
 
@@ -56,6 +58,8 @@ def settings_from_dict(d: dict, base: Settings) -> Settings:
                 v = parse_time(v)
             elif f.name == "banners":
                 v = [_banner(b) for b in (v or [])]
+            elif f.name == "texts":
+                v = [_text_item(t) for t in (v or []) if isinstance(t, dict)]
             elif isinstance(cur, bool):
                 v = bool(v)
             elif isinstance(cur, int):
@@ -79,10 +83,29 @@ def settings_from_dict(d: dict, base: Settings) -> Settings:
     return s
 
 
+def _text_item(t: dict) -> dict:
+    st = str(t.get("start", 0)).strip()
+    if not st.endswith("%"):
+        parse_time(st)  # проверка формата
+    return {"text": str(t.get("text", "")), "start": st or "0", "duration": parse_time(t.get("duration", 3)),
+            "position": str(t.get("position", "top")), "size": int(float(t.get("size", 60))),
+            "color": str(t.get("color", "#FFFFFF")), "box": bool(t.get("box", True)),
+            "box_color": str(t.get("box_color", "#000000")), "font": str(t.get("font", ""))}
+
+
 def _banner(d: dict) -> Banner:
-    b = banner_from_dict(dict(d))
+    d = dict(d)
+    st = str(d.get("start", 0)).strip()
+    if st.endswith("%"):
+        d["start_pct"] = max(0.0, min(100.0, float(st[:-1].replace(",", ".") or 0)))
+        d["start"] = 0
+    elif "start" in d:
+        d["start_pct"] = -1.0
+    b = banner_from_dict(d)
     b.path = str(b.path or "")
     b.start = parse_time(b.start)
+    b.start_pct = float(b.start_pct)
+    b.group = str(b.group or "").strip()
     b.duration = parse_time(b.duration)
     b.width_pct = int(float(b.width_pct))
     b.similarity = float(b.similarity)
@@ -122,7 +145,8 @@ class Api:
 
     def _tt_creds(self):
         s = self._settings
-        return s.tt_client_key, s.tt_client_secret, s.tt_interval
+        return {"key": s.tt_client_key, "secret": s.tt_client_secret, "interval": s.tt_interval,
+                "schedule": s.tt_schedule, "slots": s.tt_slots}
 
     def _dialog(self, kind, title="", multiple=False, types=None, directory=""):
         """Системный диалог выбора файлов/папки: pywebview, а без окна — tkinter."""
@@ -165,6 +189,10 @@ class Api:
         return (f"{label} ({';'.join('*' + e for e in sorted(exts))})", "Все файлы (*.*)")
 
     def _preview(self, s: Settings) -> str:
+        if s.split_mode == "best":
+            secs = fmt_time(s.seg_seconds) if s.seg_seconds >= 60 else f"{s.seg_seconds:g} сек"
+            return (f"Найдёт {s.parts} самых громких и живых моментов по {secs}: крики, смех, реакции, "
+                    "музыка. Ищет по звуку, на анализ уходит несколько секунд.")
         try:
             if s.split_mode == "ranges":
                 rngs = parse_ranges(s.ranges)
@@ -194,11 +222,16 @@ class Api:
     def _mode_label(s: Settings) -> str:
         secs = fmt_time(s.seg_seconds) if s.seg_seconds >= 60 else f"{s.seg_seconds:g} сек"
         return {"length": f"по {secs}", "parts": f"{s.parts} частей", "both": f"{s.parts} × {secs}",
-                "ranges": "свои моменты"}.get(s.split_mode, "")
+                "ranges": "свои моменты", "best": f"{s.parts} лучших по {secs}"}.get(s.split_mode, "")
 
     # ------------------------------------------------------------ настройки
     def init(self):
+        from . import transcribe
+        from .fonts import list_fonts
+
         return {"settings": settings_to_dict(self._settings), "preview": self._preview(self._settings),
+                "fonts": list_fonts(), "speech": transcribe.available(), "models": transcribe.MODELS,
+                "presets": self.presets_list(),
                 "fillers": self.filler_count(self._settings.filler_dir), "redirect": tiktok.redirect_uri(self._settings.tt_port),
                 "platform": sys.platform}
 
@@ -338,6 +371,83 @@ class Api:
             self._manager.add(src, s)
         return {"ok": True, "added": len(sources), "warnings": warnings}
 
+    def import_links(self):
+        """Текст ссылок из .txt/.csv файла — для пакетной нарезки."""
+        p = self._dialog("open", "Файл со ссылками (по одной на строку)",
+                         types=("Текст (*.txt;*.csv)", "Все файлы (*.*)"))
+        if not p:
+            return ""
+        for enc in ("utf-8-sig", "cp1251", "latin-1"):
+            try:
+                with open(p, "r", encoding=enc) as f:
+                    return f.read()
+            except (UnicodeDecodeError, OSError):
+                continue
+        return ""
+
+    # ------------------------------------------------------------ шрифты
+    def fonts_list(self):
+        from .fonts import list_fonts
+
+        return list_fonts()
+
+    def add_font(self):
+        from .fonts import add_font, list_fonts
+
+        p = self._dialog("open", "Шрифт для субтитров", types=("Шрифты (*.ttf;*.otf)", "Все файлы (*.*)"))
+        if not p:
+            return {"ok": False, "error": ""}
+        try:
+            fam = add_font(p)
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "family": fam, "fonts": list_fonts()}
+
+    # ------------------------------------------------------------ пресеты
+    def _presets_dir(self):
+        from .config import app_dir
+
+        d = os.path.join(app_dir(), "presets")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def presets_list(self):
+        return sorted(os.path.splitext(n)[0] for n in os.listdir(self._presets_dir()) if n.endswith(".json"))
+
+    def preset_save(self, name):
+        import json
+        import re as _re
+
+        name = _re.sub(r'[\\/:*?"<>|]+', " ", str(name or "")).strip()[:60]
+        if not name:
+            return {"ok": False, "error": "Введите название пресета"}
+        d = {k: v for k, v in settings_to_dict(self._settings).items() if k not in PRESET_SKIP}
+        with open(os.path.join(self._presets_dir(), name + ".json"), "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+        return {"ok": True, "presets": self.presets_list(), "name": name}
+
+    def preset_load(self, name):
+        import json
+
+        try:
+            with open(os.path.join(self._presets_dir(), str(name) + ".json"), "r", encoding="utf-8") as f:
+                d = json.load(f)
+            s = settings_from_dict({k: v for k, v in d.items() if k not in PRESET_SKIP}, self._settings)
+        except (OSError, ValueError) as e:
+            return {"ok": False, "error": f"Не удалось загрузить пресет: {e}"}
+        self._settings = s
+        save_settings(s)
+        self._manager.set_parallel(s.parallel)
+        return {"ok": True, "settings": settings_to_dict(s), "preview": self._preview(s),
+                "fillers": self.filler_count(s.filler_dir)}
+
+    def preset_delete(self, name):
+        try:
+            os.remove(os.path.join(self._presets_dir(), str(name) + ".json"))
+        except OSError:
+            pass
+        return self.presets_list()
+
     def add_sources(self, text):
         sources = []
         for ln in (x.strip().strip('"') for x in str(text or "").splitlines()):
@@ -397,6 +507,7 @@ class Api:
                 "progress": round(j.progress, 4), "done": j.clips_done, "total": j.clips_total,
                 "thumb": j.thumb, "duration": fmt_time(j.duration) if j.duration else "",
                 "mode": self._mode_label(j.settings), "hasError": bool(j.error), "outDir": j.out_dir,
+                "warnings": list(j.warnings),
             })
         ups = []
         for t in list(self._uploads.tasks):
@@ -439,7 +550,8 @@ class Api:
         if not a:
             return {"ok": False, "error": "Аккаунт не найден"}
         try:
-            key, secret, _ = self._tt_creds()
+            c = self._tt_creds()
+            key, secret = c["key"], c["secret"]
             if tiktok.refresh_if_needed(a, key, secret):
                 self._store.save()
             ci = tiktok.creator_info(a)
@@ -502,6 +614,52 @@ class Api:
         elif action == "error":
             return f"Подпись: {t.caption}" + (f"\n\nОшибка: {t.error}" if t.error else "")
         return True
+
+    def tt_stats(self, open_id):
+        """Последние ролики аккаунта со статистикой."""
+        a = self._store.get(open_id)
+        if not a:
+            return {"ok": False, "error": "Аккаунт не найден"}
+        try:
+            c = self._tt_creds()
+            if tiktok.refresh_if_needed(a, c["key"], c["secret"]):
+                self._store.save()
+            vids = tiktok.list_videos(a, 20)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)
+            if "scope" in msg.lower() or "permission" in msg.lower() or "unauthorized" in msg.lower():
+                msg += ". Для статистики нужен доступ video.list: добавьте его в приложении TikTok и переподключите аккаунт."
+            return {"ok": False, "error": msg}
+        rows = [{"title": v.get("title", ""), "date": time.strftime("%d.%m.%Y", time.localtime(v.get("create_time", 0))),
+                 "views": v.get("view_count", 0), "likes": v.get("like_count", 0),
+                 "comments": v.get("comment_count", 0), "shares": v.get("share_count", 0),
+                 "url": v.get("share_url", "")} for v in vids]
+        return {"ok": True, "rows": rows}
+
+    def tt_stats_export(self, rows, account_title):
+        """Сохранить статистику в CSV (открывается в Excel) рядом с роликами."""
+        import csv
+
+        d = self._settings.output_dir
+        os.makedirs(d, exist_ok=True)
+        safe = "".join(ch for ch in str(account_title) if ch.isalnum() or ch in " _-")[:40].strip() or "аккаунт"
+        path = os.path.join(d, f"Статистика TikTok — {safe} — {time.strftime('%Y-%m-%d')}.csv")
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f, delimiter=";")
+            w.writerow(["Дата", "Название", "Просмотры", "Лайки", "Комментарии", "Репосты", "Ссылка"])
+            for r in rows or []:
+                w.writerow([r.get("date"), r.get("title"), r.get("views"), r.get("likes"), r.get("comments"),
+                            r.get("shares"), r.get("url")])
+        open_path(path)
+        return path
+
+    def open_publications_log(self):
+        from .config import app_dir
+
+        p = os.path.join(app_dir(), "publications.csv")
+        if not os.path.exists(p):
+            return False
+        return open_path(p)
 
     def caption_example(self, template, tags):
         return tiktok.build_caption(template or "", "Название видео", 3, 12, tags or "")

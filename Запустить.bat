@@ -24,4 +24,6 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+echo Проверяю модуль распознавания речи для субтитров...
+".venv\Scripts\python.exe" -m pip install -q --upgrade -r requirements-speech.txt || echo Субтитры по речи недоступны на этой версии Python, остальное работает.
 start "" ".venv\Scripts\pythonw.exe" app.py

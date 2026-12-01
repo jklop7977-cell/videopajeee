@@ -53,12 +53,14 @@ class Banner:
     audio: bool = True          # звук баннера в ролик
     duck: bool = True           # приглушать основное видео, пока идёт баннер
     duck_level: int = 25        # громкость основного видео во время баннера, %
+    start_pct: float = -1.0     # начало в % от длины (если >= 0, вместо start)
+    group: str = ""             # ротация: из баннеров одной группы в каждый ролик идёт следующий по очереди
 
 
 @dataclass
 class Settings:
     # --- нарезка ---
-    split_mode: str = "length"  # parts | length | both | ranges
+    split_mode: str = "length"  # parts | length | both | ranges | best
     parts: int = 5
     seg_seconds: float = 60.0
     both_spread: bool = False   # для режима both: раскидать отрывки по всему видео
@@ -99,6 +101,45 @@ class Settings:
     tt_caption: str = "{title} | часть {part}"
     tt_hashtags: str = "#fyp #рекомендации"
     tt_interval: float = 15.0         # минут между публикациями в одном аккаунте
+
+    tt_schedule: str = "interval"     # interval — пауза между постами | slots — в заданное время
+    tt_slots: str = "10:00, 14:00, 19:00"
+
+    # --- субтитры по речи ---
+    sub_enabled: bool = False
+    sub_model: str = "small"          # tiny | base | small | medium | large-v3
+    sub_lang: str = "auto"            # auto | ru | en | uk | ...
+    sub_translate: bool = False       # перевести речь на английский
+    sub_font: str = "Montserrat ExtraBold"
+    sub_size: int = 78                # px при ширине кадра 1080
+    sub_color: str = "#FFFFFF"
+    sub_hl: bool = True               # подсвечивать текущее слово
+    sub_hl_color: str = "#FFE135"
+    sub_outline_color: str = "#000000"
+    sub_outline: int = 6
+    sub_shadow: int = 2
+    sub_box: bool = False             # плашка под текстом вместо обводки
+    sub_box_color: str = "#000000"
+    sub_box_opacity: int = 60
+    sub_position: str = "seam"        # frame | seam | top | center | bottom
+    sub_offset: int = 0               # сдвиг по вертикали, % высоты кадра (минус — выше)
+    sub_words: int = 3                # слов в одной строке субтитров
+    sub_upper: bool = True
+    sub_anim: str = "pop"             # pop | fade | none
+    sub_hide_on_banner: bool = True   # прятать субтитры, пока идёт реклама
+
+    # --- надписи поверх видео ---
+    hook_enabled: bool = False        # заголовок в начале каждого ролика
+    hook_text: str = "{title}"
+    hook_duration: float = 3.0
+    hook_size: int = 64
+    hook_color: str = "#FFFFFF"
+    hook_bg_color: str = "#FF2D55"
+    hook_position: str = "top"
+    texts: list = field(default_factory=list)  # свои надписи: {text, start, duration, position, size, color, box}
+
+    # --- проверка роликов ---
+    qc_enabled: bool = True
 
     # --- внешний вид ---
     theme: str = "dark"

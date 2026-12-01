@@ -99,22 +99,44 @@ def plan_segments(duration: float, s: Settings):
     return [(round(a, 3), round(b, 3)) for a, b in segs]
 
 
-def banners_for_clip(clip_start: float, clip_len: float, s: Settings):
+def banners_for_clip(clip_start: float, clip_len: float, s: Settings, clip_index: int = 0,
+                     source_dur: float = 0.0):
     """Баннеры, попадающие в отрывок: список (Banner, локальное_начало, длительность, сдвиг_внутри_баннера).
-    Сдвиг нужен, когда отрывок начинается посреди видео-баннера (таймкоды по исходнику)."""
+    Сдвиг нужен, когда отрывок начинается посреди видео-баннера (таймкоды по исходнику).
+    Баннеры одной группы чередуются: в ролик № i идёт i-й по очереди."""
+    objs = [b for b in s.banner_objs() if b.path and os.path.exists(b.path)]
+    groups: dict = {}
+    for b in objs:
+        if b.group.strip():
+            groups.setdefault(b.group.strip().lower(), []).append(b)
     out = []
-    for b in s.banner_objs():
-        if not b.path or not os.path.exists(b.path):
+    for b in objs:
+        g = groups.get(b.group.strip().lower()) if b.group.strip() else None
+        if g and g[clip_index % len(g)] is not b:
             continue
         if s.banner_mode == "source":
-            a = max(b.start, clip_start)
-            z = min(b.start + b.duration, clip_start + clip_len)
+            start = b.start_pct / 100 * source_dur if b.start_pct >= 0 and source_dur else b.start
+            a = max(start, clip_start)
+            z = min(start + b.duration, clip_start + clip_len)
             if z - a > 0.05:
-                out.append((b, a - clip_start, z - a, a - b.start))
+                out.append((b, a - clip_start, z - a, a - start))
         else:
-            if b.start < clip_len - 0.05:
-                out.append((b, b.start, min(b.duration, clip_len - b.start), 0.0))
+            start = b.start_pct / 100 * clip_len if b.start_pct >= 0 else b.start
+            if start < clip_len - 0.05:
+                out.append((b, start, min(b.duration, clip_len - start), 0.0))
     return out
+
+
+def frame_layout(s: Settings, with_filler: bool):
+    """(W, H, main_top, main_h, seam, fill_h) — где в кадре основное видео."""
+    W, H = even(s.out_width), even(s.out_height)
+    if with_filler:
+        main_h = even(H * max(10, min(90, int(s.main_ratio))) / 100.0)
+        fill_h = H - main_h
+        if s.main_position == "bottom":
+            return W, H, fill_h, main_h, fill_h, fill_h
+        return W, H, 0, main_h, main_h, fill_h
+    return W, H, 0, H, H // 2, 0
 
 
 # ---------------------------------------------------------------- зелёный фон баннера
@@ -243,7 +265,7 @@ def _fit_chain(src: str, w: int, h: int, mode: str, fps: int, out: str) -> str:
 
 
 def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Settings,
-                    has_audio: bool, out_path: str):
+                    has_audio: bool, out_path: str, ass_file: str | None = None):
     """Аргументы ffmpeg (без имени программы) для одного отрывка."""
     W, H = even(s.out_width), even(s.out_height)
     fps = max(10, int(s.fps))
@@ -258,8 +280,7 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
         args += ["-stream_loop", "-1", "-ss", f"{foff:.3f}", "-t", L, "-i", fpath]
         fidx = idx
         idx += 1
-        main_h = even(H * max(10, min(90, int(s.main_ratio))) / 100.0)
-        fill_h = H - main_h
+        _W, _H, main_top, main_h, seam, fill_h = frame_layout(s, True)
         fl.append(_fit_chain("[0:v]", W, main_h, s.main_fit, fps, "mainv"))
         fl.append(
             f"[{fidx}:v]scale={W}:{fill_h}:force_original_aspect_ratio=increase,"
@@ -267,10 +288,8 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
         )
         if s.main_position == "bottom":
             fl.append("[fillv][mainv]vstack=inputs=2:shortest=1[base]")
-            main_top, seam = fill_h, fill_h
         else:
             fl.append("[mainv][fillv]vstack=inputs=2:shortest=1[base]")
-            main_top, seam = 0, main_h
     else:
         fl.append(_fit_chain("[0:v]", W, H, s.main_fit, fps, "base"))
         main_h, main_top, seam = H, 0, H // 2
@@ -324,6 +343,10 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
                 ducks.append((ls, ls + ld, max(0, min(100, int(b.duck_level))) / 100.0))
         idx += 1
 
+    if ass_file:
+        # путь относительный: ffmpeg запускается из папки настроек (там же папка fonts)
+        fl.append(f"[{cur}]ass=filename={ass_file}:fontsdir=fonts[vsub]")
+        cur = "vsub"
     fl.append(f"[{cur}]format=yuv420p[vout]")
     amap = None
     if banner_audio:

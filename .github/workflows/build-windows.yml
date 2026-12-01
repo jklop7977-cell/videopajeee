@@ -17,12 +17,14 @@ jobs:
       - name: Зависимости
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt -r requirements-speech.txt pyinstaller
       - name: Сборка
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed --name SlopMaker
           --icon assets/icon.ico --add-data "assets;assets" --add-data "ui;ui"
-          --collect-all webview --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all yt_dlp_ejs app.py
+          --collect-all webview --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all yt_dlp_ejs
+          --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime
+          --collect-all av --collect-all tokenizers app.py
       - uses: actions/upload-artifact@v4
         with:
           name: SlopMaker-windows
@@ -44,6 +46,31 @@ jobs:
           $env:SLOP_SELFTEST = "1"
           $p = Start-Process -FilePath "dist\SlopMaker.exe" -PassThru -Wait
           Write-Host "Код выхода (exe): $($p.ExitCode) (0 — окно открылось и интерфейс загрузился)"
+          Get-Content "$env:APPDATA\SlopMaker\slopmaker.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Проверка — монтаж с надписями (шрифты) в SlopMaker.exe
+        timeout-minutes: 5
+        run: |
+          $env:SLOP_SELFTEST = "render"
+          $p = Start-Process -FilePath "dist\SlopMaker.exe" -PassThru -Wait
+          Write-Host "Код выхода (render): $($p.ExitCode)"
+          Get-Content "$env:APPDATA\SlopMaker\slopmaker.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Проверка — распознавание речи в SlopMaker.exe
+        timeout-minutes: 15
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $wav = Join-Path $PWD "speech.wav"
+          $synth.SetOutputToWaveFile($wav)
+          $synth.Speak("Hello friends. Today we are testing automatic subtitles in the slop maker application.")
+          $synth.Dispose()
+          $env:SLOP_SELFTEST = "speech"
+          $env:SLOP_SPEECH_WAV = $wav
+          $p = Start-Process -FilePath "dist\SlopMaker.exe" -PassThru -Wait
+          Write-Host "Код выхода (speech): $($p.ExitCode)"
           Get-Content "$env:APPDATA\SlopMaker\slopmaker.log" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { exit 1 }
 
