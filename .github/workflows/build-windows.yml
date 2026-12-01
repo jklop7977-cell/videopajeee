@@ -8,6 +8,8 @@ jobs:
   # ------------------------------------------------------------------ Windows
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -73,6 +75,13 @@ jobs:
           Get-Content "$env:APPDATA\SlopMaker\slopmaker.log" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      - name: Выложить SlopMaker.exe в Releases
+        if: github.ref == 'refs/heads/claude/kind-albattani-4257te' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/publish.sh dist/SlopMaker.exe
+
   # ------------------------------------------------------------------ Mac
   mac:
     strategy:
@@ -84,6 +93,8 @@ jobs:
           - runner: macos-15-intel
             arch: intel
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
     continue-on-error: ${{ matrix.arch == 'intel' }}
     steps:
       - uses: actions/checkout@v4
@@ -140,28 +151,8 @@ jobs:
         with:
           name: SlopMaker-mac-${{ matrix.arch }}
           path: SlopMaker-mac-${{ matrix.arch }}.dmg
-
-  # ------------------------------------------------------------------ выкладка
-  release:
-    needs: [windows, mac]
-    if: always() && needs.windows.result == 'success' && (github.ref == 'refs/heads/claude/kind-albattani-4257te' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: out
-      - name: Выложить в Releases
+      - name: Выложить .dmg в Releases
+        if: github.ref == 'refs/heads/claude/kind-albattani-4257te' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          ls -laR out
-          files=$(find out -type f \( -name "*.exe" -o -name "*.dmg" \))
-          gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-          gh release create latest $files --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "SlopMaker — последняя сборка" \
-            --notes "Windows: SlopMaker.exe — запустите, установка не нужна.
-          Mac (M1–M4): SlopMaker-mac-apple-silicon.dmg. Mac на Intel: SlopMaker-mac-intel.dmg.
-          На Mac: откройте .dmg, перетащите SlopMaker в «Программы». При первом запуске: правый клик по SlopMaker → «Открыть» (или Системные настройки → Конфиденциальность и безопасность → «Всё равно открыть»).
-          Собрано из ${GITHUB_SHA::7}."
+        run: bash .github/publish.sh "SlopMaker-mac-${{ matrix.arch }}.dmg"
