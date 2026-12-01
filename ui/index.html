@@ -65,6 +65,7 @@
         <button data-seg="split_mode" data-v="both">N × X сек</button>
         <button data-seg="split_mode" data-v="ranges">Свои моменты</button>
         <button data-seg="split_mode" data-v="best">Лучшие моменты</button>
+        <button data-seg="split_mode" data-v="stream">Хайлайты стрима</button>
       </div>
       <div class="mode-params" id="mode-params"></div>
     </div>
@@ -72,6 +73,22 @@
       <label for="ranges" class="sr">Таймкоды</label>
       <textarea id="ranges" data-k="ranges" rows="3" spellcheck="false" placeholder="Каждая строка — отдельный ролик:&#10;1:20 - 2:05&#10;с 10:00 до 11:30"></textarea>
       <label class="check"><input type="checkbox" data-k="ranges_split"><span>Длинные куски дорезать по <b id="ranges-x"></b></span></label>
+    </div>
+    <div class="stream-box" id="stream-box" hidden>
+      <label class="check rights"><input type="checkbox" data-k="stream_rights"><span>Автор стрима разрешил нарезать его стримы <span class="hint">(без этого режим не запустится)</span></span></label>
+      <div class="stream-row">
+        <div class="field"><span class="field-label">Как искать моменты</span>
+          <div class="seg small">
+            <button data-seg="stream_source" data-v="auto">Авто</button>
+            <button data-seg="stream_source" data-v="chat">По чату</button>
+            <button data-seg="stream_source" data-v="audio">По звуку</button>
+          </div></div>
+        <div class="field" style="min-width:220px"><span class="field-label">Задержка чата, сек</span>
+          <div class="range-row"><input type="range" min="0" max="15" step="0.5" data-k="stream_chat_delay" aria-label="Задержка чата"><b data-showk="stream_chat_delay"></b></div></div>
+        <div class="field" style="flex:1;min-width:220px"><span class="field-label">Свой файл чата (необязательно)</span>
+          <div class="pick"><input id="chat-file" data-k="stream_chat_file" readonly placeholder="чат возьму со стрима сам"><button class="btn ghost small" id="btn-chat-file">Выбрать</button><button class="btn ghost small" id="btn-chat-clear">Убрать</button></div></div>
+      </div>
+      <p class="note">Ссылка на запись стрима (VOD) на Twitch, YouTube или Kick. Чат берётся автоматически: на YouTube — повтор чата, на Twitch — чат записи. Если чата нет, моменты ищутся по звуку: крики, смех, резкие реакции. Скачиваются только найденные куски.</p>
     </div>
     <div class="preview-line" id="preview-line"></div>
 

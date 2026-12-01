@@ -6,7 +6,7 @@ import re
 import threading
 import time
 
-from .config import Settings
+from .config import Settings, fmt_time
 from .downloader import download
 from .ffmpeg_utils import Cancelled, make_thumb, probe, run_ffmpeg
 from .captions import Layout, build_ass
@@ -85,62 +85,180 @@ class Job:
     def finished(self):
         return self.state in (DONE, FAILED, CANCELLED)
 
+    # ------------------------------------------------------------------ хайлайты стрима
+    def _stream(self, log, src_dir):
+        """Найти моменты стрима (по чату или звуку) и скачать только их.
+        Возвращает [(файл, начало, длина)] и список временных файлов для удаления."""
+        from . import stream as st
+
+        s = self.settings
+        temp = []
+        self.phase = "chat"
+        local = not self.is_url
+        url = None
+        if local:
+            path = self.source
+            self.title = os.path.splitext(os.path.basename(path))[0]
+            dur = probe(path)["duration"]
+            info = {}
+        else:
+            url = self.source if "://" in self.source else "https://" + self.source
+            self.detail = "Открываю стрим…"
+            info = st.fetch_info(url)
+            self.title = info.get("title") or self.title
+            dur = float(info.get("duration") or 0) or st.url_duration(info)
+            if not self.thumb and info.get("thumbnail"):
+                self.thumb = info["thumbnail"]
+            if dur <= 0:
+                raise RuntimeError("Не удалось узнать длину записи стрима")
+        self.duration = dur
+        L = max(5.0, float(s.seg_seconds))
+        n = max(1, int(s.parts))
+        start, end = max(0.0, s.skip_start), dur - max(0.0, s.skip_end)
+
+        # 1) чат
+        messages, chat_from = [], ""
+        if s.stream_source in ("auto", "chat"):
+            self.detail = "Собираю чат…"
+            try:
+                if s.stream_chat_file and os.path.isfile(s.stream_chat_file):
+                    messages, chat_from = st.read_chat_file(s.stream_chat_file), "файл чата"
+                elif url and "live_chat" in (info.get("subtitles") or {}):
+                    tmp = st.tmpdir()
+                    messages, chat_from = st.youtube_chat(url, info, tmp, self.cancel_event), "чат YouTube"
+                elif url and str(info.get("extractor_key", "")).lower().startswith("twitch"):
+                    def ch_prog(frac):
+                        self.progress = 0.15 * frac
+                        self.detail = f"Собираю чат Twitch {frac * 100:.0f}%"
+                    messages, chat_from = st.twitch_chat(info.get("id", ""), dur, ch_prog, self.cancel_event), "чат Twitch"
+            except Cancelled:
+                raise
+            except Exception as e:  # noqa: BLE001
+                log(f"[{self.id}] Чат не получен: {e}")
+                messages = []
+            if messages:
+                log(f"[{self.id}] {chat_from}: {len(messages)} сообщений")
+            if s.stream_source == "chat" and not st.enough_chat(messages, dur):
+                raise RuntimeError("Чат не найден или в нём слишком мало сообщений. Загрузите файл чата "
+                                   "или выберите поиск «Авто» / «По звуку».")
+
+        # 2) моменты
+        if messages and st.enough_chat(messages, dur):
+            moments = st.pick_from_chat(messages, dur, n, L, delay=float(s.stream_chat_delay), start=start, end=end)
+            how = chat_from
+        else:
+            self.detail = "Качаю звук стрима…"
+            if local:
+                apath = self.source
+            else:
+                def a_prog(frac):
+                    self.progress = 0.15 * frac
+                    self.detail = f"Качаю звук стрима {frac * 100:.0f}%"
+                apath = st.download_audio(url, os.path.join(src_dir, "_звук"), a_prog, self.cancel_event)
+                temp.append(apath)
+            self.detail = "Ищу самые громкие моменты…"
+            loud = loudness_per_second(apath, None, dur, self.cancel_event)
+            moments = [(a, b, "звук: громко и резко") for a, b in pick_best(loud, n, L, start=start, end=end)]
+            how = "звук"
+        if not moments:
+            raise RuntimeError("Не нашлось подходящих моментов")
+        for i, (a, ln, why) in enumerate(moments, 1):
+            log(f"[{self.id}] Момент {i}: {fmt_time(a)}–{fmt_time(a + ln)} ({why})")
+        self.detail = f"Найдено моментов: {len(moments)} ({how})"
+
+        # 3) скачать только эти куски
+        items = []
+        if local:
+            items = [(self.source, a, ln) for a, ln, _w in moments]
+        else:
+            os.makedirs(src_dir, exist_ok=True)
+            for i, (a, ln, _w) in enumerate(moments):
+                if self.cancel_event.is_set():
+                    raise Cancelled()
+
+                def s_prog(frac, i=i):
+                    self.progress = 0.15 + 0.15 * (i + frac) / len(moments)
+                    self.detail = f"Качаю момент {i + 1}/{len(moments)}"
+                base = os.path.join(src_dir, f"{safe_name(self.title, 40)} [момент {i + 1:02d}]")
+                p = st.download_section(url, a - 1.0, a + ln + 1.0, base, s.max_height, s_prog, self.cancel_event)
+                temp.append(p)
+                d = probe(p)["duration"] if os.path.getsize(p) > 2048 else 0.0
+                if d < 1.0:
+                    raise RuntimeError(f"Момент {i + 1} скачался пустым. Сайт не отдаёт кусок записи — "
+                                       "попробуйте ещё раз или обновите yt-dlp (перезапуск через «Запустить.bat»).")
+                items.append((p, max(0.0, (d - ln) / 2), min(ln, d)))
+        return items, temp
+
+    # ------------------------------------------------------------------ основной ход
     def run(self, log):
         s = self.settings
         self.state = RUNNING
         downloaded = None
+        temp_files = []
         try:
-            # 1. источник
-            if self.is_url:
-                self.phase = "download"
-                self.detail = "Скачивание…"
-                src_dir = os.path.join(s.output_dir, "_исходники")
-
-                def dl_prog(frac, _fmt=""):
-                    self.progress = frac * 0.3
-                    self.detail = f"Скачивание {frac * 100:.0f}%"
-
-                url = self.source if "://" in self.source else "https://" + self.source
-                path, title = download(url, src_dir, s.max_height, dl_prog, self.cancel_event)
-                downloaded = path
-                self.title = title
-                log(f"[{self.id}] Скачано: {title}")
+            src_dir = os.path.join(s.output_dir, "_исходники")
+            if s.split_mode == "stream":
+                items, temp_files = self._stream(log, src_dir)
+                segs = [(cs, cl) for _p, cs, cl in items]
+                srcs = [p for p, _a, _b in items]
+                infos = {p: probe(p) for p in set(srcs)}
+                if not self.thumb:
+                    self.thumb = make_thumb(srcs[0], min(infos[srcs[0]]["duration"] / 2, 5))
                 base_prog = 0.3
+                rest = 0.7
             else:
-                path = self.source
-                self.title = os.path.splitext(os.path.basename(path))[0]
-                base_prog = 0.0
+                # 1. источник
+                if self.is_url:
+                    self.phase = "download"
+                    self.detail = "Скачивание…"
 
-            # 2. анализ
-            self.phase = "probe"
-            self.detail = "Анализ…"
-            info = probe(path)
-            self.duration = info["duration"]
-            if not self.thumb:
-                self.thumb = make_thumb(path, min(info["duration"] * 0.2, 30))
-            if not info["has_video"] or info["duration"] <= 0:
-                raise RuntimeError("Не удалось прочитать видео (нет видеодорожки или длительности)")
-            rest = 1.0 - base_prog
-            if s.split_mode == "best":
-                if not info["has_audio"]:
-                    raise RuntimeError("«Лучшие моменты» ищутся по звуку, а в этом видео его нет")
-                self.detail = "Ищу лучшие моменты…"
-                w = rest * 0.08
+                    def dl_prog(frac, _fmt=""):
+                        self.progress = frac * 0.3
+                        self.detail = f"Скачивание {frac * 100:.0f}%"
 
-                def loud_prog(frac):
-                    self.progress = base_prog + w * frac
-                    self.detail = f"Ищу лучшие моменты {frac * 100:.0f}%"
+                    url = self.source if "://" in self.source else "https://" + self.source
+                    path, title = download(url, src_dir, s.max_height, dl_prog, self.cancel_event)
+                    downloaded = path
+                    self.title = title
+                    log(f"[{self.id}] Скачано: {title}")
+                    base_prog = 0.3
+                else:
+                    path = self.source
+                    self.title = os.path.splitext(os.path.basename(path))[0]
+                    base_prog = 0.0
 
-                loud = loudness_per_second(path, loud_prog, info["duration"], self.cancel_event)
-                end = info["duration"] - max(0.0, s.skip_end)
-                segs = pick_best(loud, max(1, int(s.parts)), max(1.0, s.seg_seconds),
-                                 start=max(0.0, s.skip_start), end=end)
-                if not segs:
-                    raise RuntimeError("Не нашлось подходящих моментов: видео короче, чем длина отрывка")
-                base_prog += w
-                rest -= w
-            else:
-                segs = plan_segments(info["duration"], s)
+                # 2. анализ
+                self.phase = "probe"
+                self.detail = "Анализ…"
+                info = probe(path)
+                self.duration = info["duration"]
+                if not self.thumb:
+                    self.thumb = make_thumb(path, min(info["duration"] * 0.2, 30))
+                if not info["has_video"] or info["duration"] <= 0:
+                    raise RuntimeError("Не удалось прочитать видео (нет видеодорожки или длительности)")
+                rest = 1.0 - base_prog
+                if s.split_mode == "best":
+                    if not info["has_audio"]:
+                        raise RuntimeError("«Лучшие моменты» ищутся по звуку, а в этом видео его нет")
+                    self.detail = "Ищу лучшие моменты…"
+                    w = rest * 0.08
+
+                    def loud_prog(frac):
+                        self.progress = base_prog + w * frac
+                        self.detail = f"Ищу лучшие моменты {frac * 100:.0f}%"
+
+                    loud = loudness_per_second(path, loud_prog, info["duration"], self.cancel_event)
+                    end = info["duration"] - max(0.0, s.skip_end)
+                    segs = pick_best(loud, max(1, int(s.parts)), max(1.0, s.seg_seconds),
+                                     start=max(0.0, s.skip_start), end=end)
+                    if not segs:
+                        raise RuntimeError("Не нашлось подходящих моментов: видео короче, чем длина отрывка")
+                    base_prog += w
+                    rest -= w
+                else:
+                    segs = plan_segments(info["duration"], s)
+                srcs = [path] * len(segs)
+                infos = {path: info}
             self.clips_total = len(segs)
 
             picker = None
@@ -152,27 +270,28 @@ class Job:
                         "Укажите папку или выключите эту опцию."
                     )
 
-            # 3. речь → слова с таймкодами (для субтитров)
-            words = []
-            if s.sub_enabled and info["has_audio"]:
+            # 3. речь → слова с таймкодами (для субтитров), отдельно для каждого исходного файла
+            words_by = {}
+            if s.sub_enabled and any(infos[p]["has_audio"] for p in infos):
                 if not speech_available():
                     raise RuntimeError("Модуль распознавания речи не установлен (faster-whisper). "
                                        "Перезапустите через «Запустить.bat» или скачайте свежий SlopMaker.exe")
                 self.phase = "speech"
                 w = rest * 0.35
+                files = [p for p in dict.fromkeys(srcs) if infos[p]["has_audio"]]
+                for fi, p in enumerate(files):
+                    def sp_prog(frac, fi=fi):
+                        self.progress = base_prog + w * (fi + frac) / len(files)
+                        self.detail = f"Распознаю речь {(fi + frac) / len(files) * 100:.0f}%"
 
-                def sp_prog(frac):
-                    self.progress = base_prog + w * frac
-                    self.detail = f"Распознаю речь {frac * 100:.0f}%"
+                    def sp_status(msg):
+                        self.detail = msg
 
-                def sp_status(msg):
-                    self.detail = msg
-
-                self.detail = "Распознаю речь…"
-                ranges = _merge([(cs, cs + cl) for cs, cl in segs])
-                words = transcribe(path, ranges, s.sub_model, s.sub_lang, s.sub_translate,
-                                   sp_prog, sp_status, self.cancel_event)
-                log(f"[{self.id}] Распознано слов: {len(words)}")
+                    self.detail = "Распознаю речь…"
+                    ranges = _merge([(cs, cs + cl) for (cs, cl), sp in zip(segs, srcs) if sp == p])
+                    words_by[p] = transcribe(p, ranges, s.sub_model, s.sub_lang, s.sub_translate,
+                                             sp_prog, sp_status, self.cancel_event)
+                log(f"[{self.id}] Распознано слов: {sum(len(v) for v in words_by.values())}")
                 base_prog += w
                 rest -= w
 
@@ -190,6 +309,8 @@ class Job:
             for i, (cs, cl) in enumerate(segs):
                 if self.cancel_event.is_set():
                     raise Cancelled()
+                src = srcs[i]
+                info = infos[src]
                 self.detail = f"Отрывок {i + 1}/{len(segs)}"
                 filler = picker.pick(cl) if picker else None
                 if picker and not filler:
@@ -199,13 +320,13 @@ class Job:
                 ass_rel = None
                 if need_ass:
                     W, H, main_top, main_h, seam, _f = frame_layout(s, bool(filler))
-                    text = build_ass(s, Layout(W, H, main_top, main_h, seam), words_in(words, cs, cl), cl,
+                    text = build_ass(s, Layout(W, H, main_top, main_h, seam), words_in(words_by.get(src, []), cs, cl), cl,
                                      [(ls, ls + ld) for _b, ls, ld, _o in bns], self.title, i + 1, len(segs))
                     if text:
                         ass_rel = f"work/job{self.id}_{i + 1}.ass"
                         with open(os.path.join(app_dir(), ass_rel), "w", encoding="utf-8") as f:
                             f.write(text)
-                args = build_clip_args(path, cs, cl, filler, bns, s, info["has_audio"], out, ass_rel)
+                args = build_clip_args(src, cs, cl, filler, bns, s, info["has_audio"], out, ass_rel)
 
                 def clip_prog(frac, i=i):
                     self.progress = base_prog + span * (i + frac) / len(segs)
@@ -250,6 +371,13 @@ class Job:
                     os.remove(downloaded)
                 except OSError:
                     pass
+            # куски стрима и его звук — временные: ролики уже готовы
+            if not s.keep_source:
+                for p in temp_files:
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
 
 
 class JobManager:

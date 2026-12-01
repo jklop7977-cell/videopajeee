@@ -24,7 +24,7 @@ TIME_FIELDS = {"seg_seconds", "skip_start", "skip_end", "min_tail"}
 
 _JOB_KEY = {QUEUED: "queued", DONE: "done", FAILED: "failed", CANCELLED: "cancelled"}
 _PHASE = {"download": ("download", "Скачивание"), "probe": ("download", "Анализ"), "speech": ("speech", "Речь"),
-          "cut": ("cut", "Нарезка")}
+          "cut": ("cut", "Нарезка"), "chat": ("download", "Стрим")}
 PRESET_SKIP = {"tt_client_key", "tt_client_secret", "tt_port", "theme"}
 _UP_KEY = {U_RUNNING: "upload", U_DONE: "done", U_FAILED: "failed", U_CANCELLED: "cancelled", U_WAITING: "wait"}
 
@@ -191,6 +191,12 @@ class Api:
         return (f"{label} ({';'.join('*' + e for e in sorted(exts))})", "Все файлы (*.*)")
 
     def _preview(self, s: Settings) -> str:
+        if s.split_mode == "stream":
+            secs = fmt_time(s.seg_seconds) if s.seg_seconds >= 60 else f"{s.seg_seconds:g} сек"
+            src = {"auto": "по чату, а если его нет — по звуку", "chat": "только по чату",
+                   "audio": "по звуку"}.get(s.stream_source, "")
+            return (f"Найдёт {s.parts} самых ржачных моментов стрима по {secs} — {src}. "
+                    "Скачает только эти куски, а не весь стрим.")
         if s.split_mode == "best":
             secs = fmt_time(s.seg_seconds) if s.seg_seconds >= 60 else f"{s.seg_seconds:g} сек"
             return (f"Найдёт {s.parts} самых громких и живых моментов по {secs}: крики, смех, реакции, "
@@ -224,7 +230,8 @@ class Api:
     def _mode_label(s: Settings) -> str:
         secs = fmt_time(s.seg_seconds) if s.seg_seconds >= 60 else f"{s.seg_seconds:g} сек"
         return {"length": f"по {secs}", "parts": f"{s.parts} частей", "both": f"{s.parts} × {secs}",
-                "ranges": "свои моменты", "best": f"{s.parts} лучших по {secs}"}.get(s.split_mode, "")
+                "ranges": "свои моменты", "best": f"{s.parts} лучших по {secs}",
+                "stream": f"хайлайты стрима: {s.parts} × {secs}"}.get(s.split_mode, "")
 
     # ------------------------------------------------------------ настройки
     def init(self):
@@ -360,6 +367,11 @@ class Api:
         missing = [os.path.basename(b.path) or "без файла" for b in s.banner_objs() if not os.path.isfile(b.path)]
         if missing:
             warnings.append("Баннеры без файла пропущены: " + ", ".join(missing))
+        if s.split_mode == "stream" and not s.stream_rights:
+            return ("Режим «Хайлайты стрима»: отметьте, что автор разрешил нарезку его стримов "
+                    "(галочка под кнопками режима)"), warnings
+        if s.split_mode == "stream" and s.stream_chat_file and not os.path.isfile(s.stream_chat_file):
+            return "Файл чата не найден — выберите его заново или уберите", warnings
         if s.tt_auto and not self._store.enabled():
             warnings.append("Автопубликация включена, но нет включённых аккаунтов TikTok")
         return None, warnings
@@ -386,6 +398,22 @@ class Api:
             except (UnicodeDecodeError, OSError):
                 continue
         return ""
+
+    def pick_chat_file(self):
+        """Файл чата стрима: TwitchDownloader JSON, YouTube live_chat.json или текст с таймкодами."""
+        from .stream import read_chat_file
+
+        p = self._dialog("open", "Файл чата стрима",
+                         types=("Чат (*.json;*.txt;*.log;*.csv)", "Все файлы (*.*)"))
+        if not p:
+            return {"ok": False}
+        try:
+            n = len(read_chat_file(p))
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"Не получилось прочитать чат: {e}"}
+        if not n:
+            return {"ok": False, "error": "В файле не нашлось сообщений с таймкодами"}
+        return {"ok": True, "path": p, "count": n}
 
     # ------------------------------------------------------------ шрифты
     def fonts_list(self):

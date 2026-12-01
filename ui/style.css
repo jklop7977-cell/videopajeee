@@ -277,3 +277,9 @@ input.color { width: 44px !important; flex: none; height: 32px; padding: 2px; bo
 .z-export { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .z-switches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 4px; }
 @media (max-width: 1250px) { .z-modes { grid-template-columns: repeat(3, minmax(0, 1fr)); } .z-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- хайлайты стрима ---------- */
+.stream-box { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
+.stream-row { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-end; }
+.check.rights { font-size: 13.5px; color: var(--text); }
+.check.rights .hint { margin-left: 4px; }

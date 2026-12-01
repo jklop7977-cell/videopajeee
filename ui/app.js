@@ -155,6 +155,7 @@ document.addEventListener("click", (e) => {
 function showkText(k, v) {
   if (k === "sub_box_opacity") return v + "%";
   if (k === "sub_offset") return (v > 0 ? "+" : "") + v + "%";
+  if (k === "stream_chat_delay") return v + " с";
   return String(v);
 }
 function fillShowk(root = document) {
@@ -177,11 +178,14 @@ function renderModeParams(keepFocus = false) {
       both: `${parts}<span>отрывков по</span>${secs}<span>сек</span><label class="check"><input type="checkbox" data-k="both_spread"><span>по всему видео</span></label>`,
       ranges: `<span>Каждая строка ниже — отдельный ролик</span>`,
       best: `${parts}<span>лучших моментов по</span>${secs}<span>сек</span>`,
+      stream: `${parts}<span>моментов стрима по</span>${secs}<span>сек</span>`,
     }[mode] || "";
     box.dataset.mode = mode;
     fillForm(box);
   }
   $("#ranges-box").hidden = mode !== "ranges";
+  $("#stream-box").hidden = mode !== "stream";
+  fillShowk($("#stream-box"));
   $("#ranges-x").textContent = secsLabel(S.seg_seconds);
 }
 
@@ -265,6 +269,7 @@ function modeSummary() {
     both: `${S.parts} отрывков по ${x}${S.both_spread ? ", по всему видео" : ""}`,
     ranges: `Свои моменты${S.ranges_split ? `, дорезка по ${x}` : ""}`,
     best: `${S.parts} лучших моментов по ${x}`,
+    stream: `Хайлайты стрима: ${S.parts} × ${x}`,
   }[S.split_mode] || "";
 }
 
@@ -892,6 +897,13 @@ function wire() {
     modal("Удалить пресет?", `<p class="note">Пресет «${esc(name)}» будет удалён. Текущие настройки не изменятся.</p>`,
       [{ text: "Отмена" }, { text: "Удалить", cls: "danger", on: () => { api("preset_delete", name).then((l) => { PRESETS = l; renderPresets(); }); } }]);
   });
+  $("#btn-chat-file").addEventListener("click", async () => {
+    const r = await api("pick_chat_file");
+    if (!r.ok) { if (r.error) toast(r.error, true); return; }
+    S.stream_chat_file = r.path; fillForm($("#stream-box")); flushSave();
+    toast(`Чат загружен: ${r.count} сообщений`);
+  });
+  $("#btn-chat-clear").addEventListener("click", () => { S.stream_chat_file = ""; $("#chat-file").value = ""; flushSave(); });
   $("#btn-pub-log").addEventListener("click", async () => { if (!(await api("open_publications_log"))) toast("Пока ничего не опубликовано"); });
   $("#btn-stats").addEventListener("click", async () => {
     const id = $("#stats-acc").value;

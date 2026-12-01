@@ -60,7 +60,7 @@ class Banner:
 @dataclass
 class Settings:
     # --- нарезка ---
-    split_mode: str = "length"  # parts | length | both | ranges | best
+    split_mode: str = "length"  # parts | length | both | ranges | best | stream
     parts: int = 5
     seg_seconds: float = 60.0
     both_spread: bool = False   # для режима both: раскидать отрывки по всему видео
@@ -137,6 +137,12 @@ class Settings:
     hook_bg_color: str = "#FF2D55"
     hook_position: str = "top"
     texts: list = field(default_factory=list)  # свои надписи: {text, start, duration, position, size, color, box}
+
+    # --- хайлайты стрима ---
+    stream_rights: bool = False       # подтверждение: автор разрешил нарезку
+    stream_source: str = "auto"       # auto — чат, если есть, иначе звук | chat | audio
+    stream_chat_delay: float = 5.0    # чат реагирует на момент с задержкой, сек
+    stream_chat_file: str = ""        # свой файл чата (TwitchDownloader JSON, live_chat.json, текст)
 
     # --- генератор залипалок (режим, параметры, настройки выгрузки) ---
     zalip: dict = field(default_factory=dict)
