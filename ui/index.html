@@ -24,6 +24,9 @@
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>
     <span class="badge" id="badge-publish" hidden></span>
   </button>
+  <button class="rail-btn" data-page="zalip" aria-label="Генератор залипалок" title="Генератор залипалок">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 12a1.5 1.5 0 1 1 1.5 1.5A3 3 0 0 1 10.5 10.5 4.5 4.5 0 0 1 15 6a6 6 0 0 1 6 6 7.5 7.5 0 0 1-7.5 7.5A9 9 0 0 1 4.5 10.5"/></svg>
+  </button>
   <button class="rail-btn" data-page="stats" aria-label="Статистика" title="Статистика">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
   </button>
@@ -152,6 +155,64 @@
     <div class="empty small" id="uploads-empty">Пока ничего не публикуется.</div>
   </section>
 
+  <!-- ============ ГЕНЕРАТОР ЗАЛИПАЛОК ============ -->
+  <section class="page" id="page-zalip" hidden>
+    <header class="page-head">
+      <h1>Генератор залипалок</h1>
+      <div class="row-gap">
+        <span class="stats" id="z-count"></span>
+        <button class="btn ghost small" id="z-open">Открыть папку</button>
+      </div>
+    </header>
+    <div class="z-modes" id="z-modes"></div>
+    <div class="z-grid">
+      <div class="card">
+        <div class="card-head">
+          <h2 id="z-mode-name"></h2>
+          <div class="row-gap">
+            <button class="btn ghost small" id="z-random">Рандом</button>
+            <button class="btn ghost small" id="z-default">По умолчанию</button>
+          </div>
+        </div>
+        <div class="z-fields" id="z-fields"></div>
+      </div>
+      <div class="card z-preview">
+        <div class="card-head"><h2>Живой предпросмотр</h2>
+          <div class="row-gap">
+            <button class="btn ghost small" id="z-play">Пауза</button>
+            <button class="btn ghost small" id="z-restart">Заново</button>
+            <label class="check"><input type="checkbox" id="z-sound"><span>Звук</span></label>
+          </div>
+        </div>
+        <div class="z-canvas-wrap"><canvas id="z-canvas" width="540" height="540"></canvas></div>
+        <p class="hint">Так будет выглядеть ролик. Пунктир — часть кадра, которая останется под основным видео при доле 50/50.</p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Сделать ролики</h2></div>
+      <div class="z-export">
+        <div class="field"><label class="field-label" for="z-format">Формат</label>
+          <select id="z-format"><option value="1080x1080">Под нарезку, 1080 × 1080</option><option value="1080x1920">Отдельный ролик, 1080 × 1920</option></select></div>
+        <div class="field"><label class="field-label" for="z-seconds">Длина, сек</label><input id="z-seconds" class="num" style="width:100%" value="60"></div>
+        <div class="field"><label class="field-label" for="z-n">Сколько роликов</label><input id="z-n" class="num" style="width:100%" value="5"></div>
+        <div class="field"><label class="field-label" for="z-fps">Кадров в секунду</label><select id="z-fps"><option>30</option><option>60</option></select></div>
+      </div>
+      <div class="z-switches">
+        <label class="switch-row"><span>Звук ударов</span><input type="checkbox" class="switch" id="z-snd" checked></label>
+        <label class="switch-row"><span>Каждый ролик немного разный</span><input type="checkbox" class="switch" id="z-vary" checked></label>
+        <label class="switch-row"><span>Сразу использовать как сдвг-видео</span><input type="checkbox" class="switch" id="z-use" checked></label>
+      </div>
+      <div class="row-gap" style="margin-top:6px">
+        <button class="btn accent big" id="z-go">Сгенерировать</button>
+        <button class="btn ghost" id="z-stop" hidden>Остановить</button>
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">
+          <div class="bar"><b id="z-bar"></b></div>
+          <span class="hint" id="z-status">Ролики попадут в папку «_залипалки» рядом с нарезками.</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ============ СТАТИСТИКА ============ -->
   <section class="page" id="page-stats" hidden>
     <header class="page-head">
@@ -208,6 +269,7 @@
 </div>
 <div class="toast" id="toast" hidden></div>
 
+<script src="zalip.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

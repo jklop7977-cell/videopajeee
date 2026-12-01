@@ -60,6 +60,8 @@ def settings_from_dict(d: dict, base: Settings) -> Settings:
                 v = [_banner(b) for b in (v or [])]
             elif f.name == "texts":
                 v = [_text_item(t) for t in (v or []) if isinstance(t, dict)]
+            elif isinstance(cur, dict):
+                v = dict(v or {})
             elif isinstance(cur, bool):
                 v = bool(v)
             elif isinstance(cur, int):
@@ -660,6 +662,67 @@ class Api:
         if not os.path.exists(p):
             return False
         return open_path(p)
+
+    # ------------------------------------------------------------ генератор залипалок
+    def _zalip_folder(self):
+        return os.path.join(self._settings.output_dir, "_залипалки")
+
+    def zalip_info(self):
+        from .zalip import count_videos
+
+        d = self._zalip_folder()
+        return {"folder": d, "count": count_videos(d)}
+
+    def zalip_begin(self, opts):
+        from .zalip import Writer
+
+        o = opts or {}
+        w = Writer(self._zalip_folder(), o.get("name", "Залипалка"), int(o.get("w", 1080)), int(o.get("h", 1080)),
+                   int(o.get("fps", 30)))
+        with self._log_lock:
+            self._zalip = getattr(self, "_zalip", {})
+            self._zalip[w.id] = w
+        return w.id
+
+    def _zw(self, wid):
+        return getattr(self, "_zalip", {}).get(int(wid))
+
+    def zalip_frames(self, wid, frames):
+        w = self._zw(wid)
+        if not w:
+            return False
+        w.write(frames)
+        return True
+
+    def zalip_end(self, wid, wav_b64=None):
+        w = self._zw(wid)
+        if not w:
+            return {"ok": False, "error": "запись не найдена"}
+        try:
+            path = w.finish(wav_b64)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+        finally:
+            self._zalip.pop(int(wid), None)
+        self._log(f"[Залипалки] Готово: {os.path.basename(path)}")
+        return {"ok": True, "path": path, **self.zalip_info()}
+
+    def zalip_cancel(self, wid):
+        w = self._zw(wid)
+        if w:
+            w.cleanup()
+            self._zalip.pop(int(wid), None)
+        return True
+
+    def zalip_use_as_filler(self):
+        """Папка залипалок становится папкой сдвг-видео."""
+        d = self._zalip_folder()
+        os.makedirs(d, exist_ok=True)
+        s = self._settings
+        s.filler_dir = d
+        s.filler_enabled = True
+        save_settings(s)
+        return {"settings": settings_to_dict(s), "fillers": self.filler_count(d)}
 
     def caption_example(self, template, tags):
         return tiktok.build_caption(template or "", "Название видео", 3, 12, tags or "")

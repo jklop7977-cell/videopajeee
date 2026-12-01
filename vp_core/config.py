@@ -138,6 +138,9 @@ class Settings:
     hook_position: str = "top"
     texts: list = field(default_factory=list)  # свои надписи: {text, start, duration, position, size, color, box}
 
+    # --- генератор залипалок (режим, параметры, настройки выгрузки) ---
+    zalip: dict = field(default_factory=dict)
+
     # --- проверка роликов ---
     qc_enabled: bool = True
 

@@ -812,6 +812,7 @@ function showPage(p) {
   for (const s of $$(".page")) s.hidden = s.id !== "page-" + p;
   if (p === "publish") { renderAccounts(); renderCaptionExample(); renderSchedule(); }
   if (p === "stats") renderStatsAccounts();
+  if (p === "zalip") { zInit(); zCount(); }
 }
 let polling = false;
 async function poll() {
@@ -1014,6 +1015,148 @@ function renderStats() {
   $("#stats-empty").hidden = STATS_ROWS.length > 0;
   $(".table-wrap").hidden = !STATS_ROWS.length;
   $("#btn-stats-csv").disabled = !STATS_ROWS.length;
+}
+
+// ------------------------------------------------------------ генератор залипалок
+const ZP = { inited: false, preview: null, busy: false, stop: false };
+const Z_LIVE = new Set(["bg", "ballColor", "trail", "speed", "palette", "colorIn", "colorOut", "hue", "ringColor", "spin",
+  "gravity", "lineW", "thick", "rainbowBalls", "counter", "hueStep", "ghosts", "lines"]);
+function zState() {
+  if (!S.zalip || typeof S.zalip !== "object") S.zalip = {};
+  const z = S.zalip;
+  z.mode = Zalip.MODES[z.mode] ? z.mode : "rings";
+  z.params = z.params || {};
+  z.seed = z.seed || 12345;
+  return z;
+}
+function zParams() {
+  const z = zState();
+  z.params[z.mode] = { ...Zalip.defaults(z.mode), ...(z.params[z.mode] || {}) };
+  return z.params[z.mode];
+}
+function zRestart() { const z = zState(); ZP.preview.set(z.mode, zParams(), z.seed); }
+function zInit() {
+  if (ZP.inited) return;
+  ZP.inited = true;
+  const box = $("#z-modes");
+  box.innerHTML = Object.entries(Zalip.MODES).map(([k, m]) =>
+    `<button class="z-mode" data-zmode="${k}"><canvas width="160" height="160"></canvas><b>${esc(m.name)}</b><span>${esc(m.desc)}</span></button>`).join("");
+  for (const b of $$("[data-zmode]")) Zalip.thumb($("canvas", b), b.dataset.zmode);
+  ZP.preview = new Zalip.Preview($("#z-canvas"));
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-zmode]");
+    if (!b) return;
+    zState().mode = b.dataset.zmode;
+    zRender(); zRestart(); scheduleSave();
+  });
+  $("#z-fields").addEventListener("input", (e) => {
+    const el = e.target.closest("[data-zk]");
+    if (!el) return;
+    const k = el.dataset.zk, p = zParams();
+    p[k] = el.type === "checkbox" ? el.checked : el.type === "range" ? Number(el.value) : el.value;
+    const out = $(`[data-zv="${k}"]`);
+    if (out) out.textContent = zFmt(p[k]);
+    if (Z_LIVE.has(k) && ZP.preview.run) ZP.preview.run.p[k] = p[k];
+    else { clearTimeout(ZP.t); ZP.t = setTimeout(zRestart, 150); }
+    scheduleSave();
+  });
+  $("#z-random").addEventListener("click", () => {
+    const z = zState();
+    z.seed = (Math.random() * 1e9) | 0;
+    z.params[z.mode] = Zalip.randomize(z.mode, z.seed);
+    zRender(); zRestart(); scheduleSave();
+  });
+  $("#z-default").addEventListener("click", () => { const z = zState(); z.params[z.mode] = Zalip.defaults(z.mode); zRender(); zRestart(); scheduleSave(); });
+  $("#z-play").addEventListener("click", () => { ZP.preview.playing = !ZP.preview.playing; $("#z-play").textContent = ZP.preview.playing ? "Пауза" : "Пуск"; });
+  $("#z-restart").addEventListener("click", () => { zState().seed = (Math.random() * 1e9) | 0; zRestart(); });
+  $("#z-sound").addEventListener("change", (e) => ZP.preview.setSound(e.target.checked));
+  $("#z-format").addEventListener("change", () => { zSaveExport(); zCanvasSize(); });
+  for (const id of ["z-seconds", "z-n", "z-fps", "z-snd", "z-vary", "z-use"]) $("#" + id).addEventListener("change", zSaveExport);
+  $("#z-open").addEventListener("click", async () => { const i = await api("zalip_info"); api("open_path", i.folder); });
+  $("#z-go").addEventListener("click", zGenerate);
+  $("#z-stop").addEventListener("click", () => { ZP.stop = true; $("#z-status").textContent = "Останавливаю…"; });
+  const ex = zState().export || {};
+  if (ex.format) $("#z-format").value = ex.format;
+  if (ex.seconds) $("#z-seconds").value = ex.seconds;
+  if (ex.n) $("#z-n").value = ex.n;
+  if (ex.fps) $("#z-fps").value = ex.fps;
+  for (const [id, k] of [["z-snd", "sound"], ["z-vary", "vary"], ["z-use", "use"]]) if (k in ex) $("#" + id).checked = ex[k];
+  zCanvasSize(); zRender(); zRestart(); zCount();
+}
+function zSaveExport() {
+  zState().export = { format: $("#z-format").value, seconds: $("#z-seconds").value, n: $("#z-n").value, fps: $("#z-fps").value,
+    sound: $("#z-snd").checked, vary: $("#z-vary").checked, use: $("#z-use").checked };
+  scheduleSave();
+}
+function zCanvasSize() {
+  const [w, h] = $("#z-format").value.split("x").map(Number);
+  const c = $("#z-canvas");
+  c.width = Math.round(540 * w / Math.max(w, h)); c.height = Math.round(540 * h / Math.max(w, h));
+  $(".z-canvas-wrap").classList.toggle("tall", h > w);
+}
+const zFmt = (v) => (typeof v === "number" ? (Math.abs(v) < 1 && v !== 0 ? v.toFixed(3).replace(/0+$/, "") : String(+v.toFixed(2))) : String(v));
+function zRender() {
+  const z = zState(), p = zParams();
+  for (const b of $$("[data-zmode]")) b.classList.toggle("on", b.dataset.zmode === z.mode);
+  $("#z-mode-name").textContent = Zalip.MODES[z.mode].name;
+  const fields = Zalip.schema(z.mode);
+  const colors = fields.filter((f) => f.type === "color");
+  const other = fields.filter((f) => f.type !== "color");
+  $("#z-fields").innerHTML = other.map((f) => {
+    if (f.type === "range") return `<div class="field"><span class="field-label">${esc(f.label)}</span><div class="range-row"><input type="range" min="${f.min}" max="${f.max}" step="${f.step}" value="${esc(p[f.k])}" data-zk="${f.k}" aria-label="${esc(f.label)}"><b data-zv="${f.k}">${zFmt(p[f.k])}</b></div></div>`;
+    if (f.type === "bool") return `<label class="switch-row"><span>${esc(f.label)}</span><input type="checkbox" class="switch" data-zk="${f.k}" ${p[f.k] ? "checked" : ""}></label>`;
+    if (f.type === "select") return `<div class="field"><span class="field-label">${esc(f.label)}</span><select data-zk="${f.k}">${f.options.map(([v, l]) => `<option value="${v}"${p[f.k] === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
+    return "";
+  }).join("") + `<div class="colors">${colors.map((f) => `<div class="field"><span class="field-label">${esc(f.label)}</span><input type="color" class="color" data-zk="${f.k}" value="${esc(p[f.k])}"></div>`).join("")}</div>`;
+}
+async function zCount() {
+  const i = await api("zalip_info");
+  $("#z-count").textContent = `В папке роликов: ${i.count}`;
+}
+async function zGenerate() {
+  if (ZP.busy) return;
+  await flushSave();
+  const z = zState();
+  const [w, h] = $("#z-format").value.split("x").map(Number);
+  const seconds = Math.max(3, Math.min(600, Number($("#z-seconds").value) || 60));
+  const n = Math.max(1, Math.min(200, Number($("#z-n").value) || 1));
+  const fps = Number($("#z-fps").value) || 30;
+  const vary = $("#z-vary").checked;
+  ZP.busy = true; ZP.stop = false;
+  $("#z-go").disabled = true; $("#z-stop").hidden = false;
+  let done = 0;
+  try {
+    for (let i = 0; i < n && !ZP.stop; i++) {
+      const params = { ...zParams() };
+      const seed = vary ? (Date.now() + i * 7919) | 0 : z.seed;
+      if (vary) {
+        // другой старт и другие цвета, остальное как настроено
+        const r = Zalip.randomize(z.mode, seed);
+        for (const f of Zalip.schema(z.mode)) if ((f.type === "color" && f.k !== "bg") || f.k === "hue" || f.k === "palette") params[f.k] = r[f.k];
+      }
+      const t0 = performance.now();
+      const res = await Zalip.exportVideo({ mode: z.mode, params, seed, w, h, fps, seconds, sound: $("#z-snd").checked, name: Zalip.MODES[z.mode].name },
+        api, (f) => {
+          $("#z-bar").style.width = `${((i + f) / n) * 100}%`;
+          const el = (performance.now() - t0) / 1000, left = f > 0.02 ? el / f - el : 0;
+          $("#z-status").textContent = `Ролик ${i + 1} из ${n}: ${Math.round(f * 100)}%` + (left ? ` · осталось ~${Math.ceil(left)} с` : "");
+        }, () => ZP.stop);
+      if (res && res.ok) { done++; zCount(); }
+      else if (res && !res.cancelled) { toast("Не получилось: " + (res.error || "ошибка"), true); break; }
+    }
+    if (done && $("#z-use").checked) {
+      const r = await api("zalip_use_as_filler");
+      S.filler_dir = r.settings.filler_dir; S.filler_enabled = true; FILLERS = r.fillers; renderSide();
+    }
+    $("#z-status").textContent = done ? `Готово роликов: ${done}.` + ($("#z-use").checked ? " Папка подставлена как сдвг-видео для нарезки." : "") : "Остановлено.";
+    if (done) toast(`Залипалок готово: ${done}`);
+  } catch (e) {
+    toast("Ошибка генератора: " + e.message, true);
+  } finally {
+    ZP.busy = false;
+    $("#z-go").disabled = false; $("#z-stop").hidden = true;
+    $("#z-bar").style.width = done ? "100%" : "0";
+  }
 }
 
 async function boot() {

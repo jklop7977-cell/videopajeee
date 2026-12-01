@@ -54,7 +54,7 @@ def serve_browser(api: Api, open_browser=True, port=0):
             path = unquote(self.path.split("?", 1)[0])
             name = "index.html" if path in ("/", "/index.html") else path.lstrip("/")
             is_font = name.startswith("fonts/") and "/" not in name[6:] and name.lower().endswith((".ttf", ".otf"))
-            if name not in ("index.html", "style.css", "app.js") and not is_font:
+            if name not in ("index.html", "style.css", "app.js", "zalip.js") and not is_font:
                 return self._send(404, b"not found", "text/plain")
             if is_font and not os.path.isfile(os.path.join(UI_DIR, name)):
                 return self._send(404, b"not found", "text/plain")
@@ -130,6 +130,8 @@ def run_window(api: Api, selftest=False):
                 if r == APP_NAME:
                     result["ok"] = True
                     break
+            if result["ok"]:
+                result["ok"] = zalip_check(window)
             window.destroy()
 
         kw = {
@@ -154,6 +156,43 @@ def run_window(api: Api, selftest=False):
     if selftest and not result["ok"]:
         return "интерфейс не загрузился в окне"
     return None
+
+
+def zalip_check(window) -> bool:
+    """Самопроверка генератора залипалок в настоящем окне: рендер 2 секунд со звуком в mp4."""
+    import json
+    import logging
+
+    log = logging.getLogger("slopmaker")
+    try:
+        window.evaluate_js(
+            "window.__zres = null; Zalip.exportVideo({mode: 'rings', params: {}, seed: 1, w: 360, h: 360, fps: 30,"
+            " seconds: 2, sound: true, name: 'selftest'}, api, () => {}, () => false)"
+            ".then((r) => { window.__zres = r || {ok: false}; }, (e) => { window.__zres = {ok: false, error: String(e)}; });"
+            " 1")
+    except Exception as e:  # noqa: BLE001
+        log.error("SELFTEST zalip: не запустился: %s", e)
+        return False
+    for _ in range(120):
+        time.sleep(0.5)
+        try:
+            raw = window.evaluate_js("JSON.stringify(window.__zres)")
+        except Exception:  # noqa: BLE001
+            continue
+        res = json.loads(raw) if raw and raw != "null" else None
+        if res is None:
+            continue
+        path = res.get("path", "")
+        ok = bool(res.get("ok")) and os.path.isfile(path) and os.path.getsize(path) > 1000
+        log.info("SELFTEST zalip %s %s", "OK" if ok else "FAIL", res.get("error", path))
+        if ok:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        return ok
+    log.error("SELFTEST zalip: не дождались результата")
+    return False
 
 
 def ask_after_window_error(err: str) -> str:

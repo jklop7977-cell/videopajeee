@@ -258,3 +258,22 @@ input.color { width: 44px !important; flex: none; height: 32px; padding: 2px; bo
 .colors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .colors .field { flex-direction: row; align-items: center; justify-content: space-between; }
 .sub-warn { padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); color: #FFC49A; font-size: 12.5px; line-height: 1.5; }
+
+/* ---------- генератор залипалок ---------- */
+.z-modes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.z-mode { display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); text-align: left; color: var(--text); }
+.z-mode:hover { border-color: #3A3D46; }
+.z-mode.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.z-mode canvas { width: 100%; aspect-ratio: 1; border-radius: 8px; background: #07080B; display: block; }
+.z-mode b { font-size: 13px; }
+.z-mode span { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+.z-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.z-fields { display: flex; flex-direction: column; gap: 12px; max-height: 560px; overflow-y: auto; padding-right: 4px; }
+.z-fields .colors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.z-canvas-wrap { position: relative; display: grid; place-items: center; background: #07080B; border-radius: 10px; overflow: hidden; }
+.z-canvas-wrap canvas { width: 100%; max-height: 560px; object-fit: contain; display: block; }
+.z-canvas-wrap::after { content: ""; position: absolute; left: 0; right: 0; top: 5.5%; bottom: 5.5%; border-top: 1px dashed rgba(255,255,255,.25); border-bottom: 1px dashed rgba(255,255,255,.25); pointer-events: none; }
+.z-canvas-wrap.tall::after { display: none; }
+.z-export { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.z-switches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 4px; }
+@media (max-width: 1250px) { .z-modes { grid-template-columns: repeat(3, minmax(0, 1fr)); } .z-grid { grid-template-columns: minmax(0, 1fr); } }
