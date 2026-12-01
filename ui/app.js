@@ -856,7 +856,7 @@ function showPage(p) {
   for (const s of $$(".page")) s.hidden = s.id !== "page-" + p;
   if (p === "publish") { renderAccounts(); renderCaptionExample(); renderSchedule(); }
   if (p === "stats") renderStatsAccounts();
-  if (p === "zalip") { zInit(); zCount(); }
+  if (p === "zalip") { const first = !ZP.inited; zInit(); if (!first) zCanvasSize(); zCount(); }
 }
 let polling = false;
 async function poll() {
@@ -1128,7 +1128,7 @@ function zInit() {
   $("#z-go").addEventListener("click", zGenerate);
   $("#z-stop").addEventListener("click", () => { ZP.stop = true; $("#z-status").textContent = "Останавливаю…"; });
   const ex = zState().export || {};
-  if (ex.format) $("#z-format").value = ex.format;
+  if (ex.format) $("#z-format").value = ex.format === "1080x1080" ? "under" : ex.format;
   if (ex.seconds) $("#z-seconds").value = ex.seconds;
   if (ex.n) $("#z-n").value = ex.n;
   if (ex.fps) $("#z-fps").value = ex.fps;
@@ -1140,8 +1140,21 @@ function zSaveExport() {
     sound: $("#z-snd").checked, vary: $("#z-vary").checked, use: $("#z-use").checked };
   scheduleSave();
 }
+// «Под нарезку» — ровно размер нижней части кадра из настроек монтажа, чтобы ничего не обрезалось
+function zSize(v = $("#z-format").value) {
+  if (v !== "under") return v.split("x").map(Number);
+  const [W, H] = String(S.out_width && S.out_height ? `${S.out_width}x${S.out_height}` : "1080x1920").split("x").map(Number);
+  const r = Math.max(10, Math.min(90, Number(S.main_ratio) || 50));
+  const ev = (x) => Math.round(x / 2) * 2;
+  return [ev(W), ev(H - ev((H * r) / 100))];
+}
+function zFormatLabel() {
+  const o = $('#z-format option[value="under"]');
+  if (o) { const [w, h] = zSize("under"); o.textContent = `Под нарезку, ${w} × ${h}`; }
+}
 function zCanvasSize() {
-  const [w, h] = $("#z-format").value.split("x").map(Number);
+  zFormatLabel();
+  const [w, h] = zSize();
   const c = $("#z-canvas");
   c.width = Math.round(540 * w / Math.max(w, h)); c.height = Math.round(540 * h / Math.max(w, h));
   $(".z-canvas-wrap").classList.toggle("tall", h > w);
@@ -1169,7 +1182,7 @@ async function zGenerate() {
   if (ZP.busy) return;
   await flushSave();
   const z = zState();
-  const [w, h] = $("#z-format").value.split("x").map(Number);
+  const [w, h] = zSize();
   const seconds = Math.max(3, Math.min(600, Number($("#z-seconds").value) || 60));
   const n = Math.max(1, Math.min(200, Number($("#z-n").value) || 1));
   const fps = Number($("#z-fps").value) || 30;
