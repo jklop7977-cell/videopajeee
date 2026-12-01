@@ -25,7 +25,7 @@ TIME_FIELDS = {"seg_seconds", "skip_start", "skip_end", "min_tail"}
 _JOB_KEY = {QUEUED: "queued", DONE: "done", FAILED: "failed", CANCELLED: "cancelled"}
 _PHASE = {"download": ("download", "Скачивание"), "probe": ("download", "Анализ"), "speech": ("speech", "Речь"),
           "cut": ("cut", "Нарезка"), "chat": ("download", "Стрим")}
-PRESET_SKIP = {"tt_client_key", "tt_client_secret", "tt_port", "theme"}
+PRESET_SKIP = {"tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
 _UP_KEY = {U_RUNNING: "upload", U_DONE: "done", U_FAILED: "failed", U_CANCELLED: "cancelled", U_WAITING: "wait"}
 
 
@@ -148,7 +148,8 @@ class Api:
     def _tt_creds(self):
         s = self._settings
         return {"key": s.tt_client_key, "secret": s.tt_client_secret, "interval": s.tt_interval,
-                "schedule": s.tt_schedule, "slots": s.tt_slots}
+                "schedule": s.tt_schedule, "slots": s.tt_slots,
+                "yt_id": s.yt_client_id, "yt_secret": s.yt_client_secret}
 
     def _dialog(self, kind, title="", multiple=False, types=None, directory=""):
         """Системный диалог выбора файлов/папки: pywebview, а без окна — tkinter."""
@@ -223,8 +224,12 @@ class Api:
             self._log(f"[{job.id}] Автопубликация пропущена: нет включённых аккаунтов TikTok")
             return
         added = self._uploads.enqueue_files(job.files, accounts, s.tt_distribution, s.tt_caption,
-                                            s.tt_hashtags, total=len(job.files), title=job.title)
-        self._log(f"[{job.id}] В очередь TikTok добавлено публикаций: {len(added)}")
+                                            s.tt_hashtags, total=len(job.files), title=job.title, yt=self._yt_tpl(s))
+        self._log(f"[{job.id}] В очередь публикаций добавлено: {len(added)}")
+
+    @staticmethod
+    def _yt_tpl(s: Settings) -> dict:
+        return {"title": s.yt_title, "description": s.yt_description, "tags": s.yt_tags}
 
     @staticmethod
     def _mode_label(s: Settings) -> str:
@@ -242,6 +247,7 @@ class Api:
                 "fonts": list_fonts(), "speech": transcribe.available(), "models": transcribe.MODELS,
                 "presets": self.presets_list(),
                 "fillers": self.filler_count(self._settings.filler_dir), "redirect": tiktok.redirect_uri(self._settings.tt_port),
+                "yt_redirect": f"http://127.0.0.1:{self._settings.yt_port}/",
                 "platform": sys.platform}
 
     def save_settings(self, d):
@@ -253,7 +259,7 @@ class Api:
         save_settings(s)
         self._manager.set_parallel(s.parallel)
         return {"ok": True, "preview": self._preview(s), "fillers": self.filler_count(s.filler_dir),
-                "redirect": tiktok.redirect_uri(s.tt_port)}
+                "redirect": tiktok.redirect_uri(s.tt_port), "yt_redirect": f"http://127.0.0.1:{s.yt_port}/"}
 
     def filler_count(self, folder):
         if not folder or not os.path.isdir(folder):
@@ -542,6 +548,7 @@ class Api:
         ups = []
         for t in list(self._uploads.tasks):
             ups.append({"id": t.id, "file": os.path.basename(t.path), "account": t.account_title,
+                        "platform": getattr(t, "platform", "tiktok"), "url": getattr(t, "url", ""),
                         "key": _UP_KEY.get(t.state, "queued"), "label": t.state, "detail": t.detail,
                         "progress": round(t.progress, 4), "hasError": bool(t.error)})
         with self._log_lock:
@@ -579,6 +586,18 @@ class Api:
         a = self._store.get(open_id)
         if not a:
             return {"ok": False, "error": "Аккаунт не найден"}
+        if a.platform == "youtube":
+            from . import youtube
+
+            try:
+                c = self._tt_creds()
+                if youtube.refresh_if_needed(a, c["yt_id"], c["yt_secret"]):
+                    self._store.save()
+                ch = youtube.channel_info(a)
+                return {"ok": True, "username": ch.get("handle") or ch.get("title"), "privacy": ["public", "unlisted", "private"],
+                        "maxSec": youtube.SHORTS_MAX_SEC}
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error": str(e)}
         try:
             c = self._tt_creds()
             key, secret = c["key"], c["secret"]
@@ -591,9 +610,11 @@ class Api:
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": str(e)}
 
-    def tt_login_start(self):
+    def tt_login_start(self, platform="tiktok"):
         s = self._settings
-        if not (s.tt_client_key and s.tt_client_secret):
+        if platform == "youtube" and not (s.yt_client_id and s.yt_client_secret):
+            return {"ok": False, "error": "Сначала укажите ключи Google (Client ID и Client secret) в «Ключи API»"}
+        if platform != "youtube" and not (s.tt_client_key and s.tt_client_secret):
             return {"ok": False, "error": "Сначала укажите ключи API (Client key и Client secret)"}
         if self._login.get("state") == "waiting":
             return {"ok": True}
@@ -603,9 +624,14 @@ class Api:
 
         def work():
             try:
-                acc = tiktok.login(s.tt_client_key, s.tt_client_secret, s.tt_port, cancel_event=cancel)
+                if platform == "youtube":
+                    from . import youtube
+
+                    acc = youtube.login(s.yt_client_id, s.yt_client_secret, s.yt_port, cancel_event=cancel)
+                else:
+                    acc = tiktok.login(s.tt_client_key, s.tt_client_secret, s.tt_port, cancel_event=cancel)
                 self._store.upsert(acc)
-                self._log(f"[TikTok] Подключён аккаунт: {acc.title}")
+                self._log(f"[{'YouTube' if platform == 'youtube' else 'TikTok'}] Подключён: {acc.title}")
                 self._login = {"state": "done", "title": acc.title}
             except Exception as e:  # noqa: BLE001
                 self._login = {"state": "cancelled" if cancel.is_set() else "error", "error": str(e)}
@@ -620,14 +646,15 @@ class Api:
     def tt_upload_files(self):
         accounts = self._store.enabled()
         if not accounts:
-            return {"ok": False, "error": "Сначала подключите и включите хотя бы один аккаунт"}
+            return {"ok": False, "error": "Сначала подключите и включите хотя бы один аккаунт TikTok или канал YouTube"}
         files = self._dialog("open", "Какие ролики выложить", multiple=True,
                              types=self._types("Видео", VIDEO_EXT), directory=self._settings.output_dir)
         if not files:
             return {"ok": False, "error": ""}
         s = self._settings
         files = sorted(files, key=title_part_from_file)
-        added = self._uploads.enqueue_files(files, accounts, s.tt_distribution, s.tt_caption, s.tt_hashtags)
+        added = self._uploads.enqueue_files(files, accounts, s.tt_distribution, s.tt_caption, s.tt_hashtags,
+                                            yt=self._yt_tpl(s))
         self._log(f"[TikTok] В очередь добавлено публикаций: {len(added)}")
         return {"ok": True, "added": len(added)}
 
@@ -642,7 +669,13 @@ class Api:
         elif action == "remove":
             self._uploads.remove(t)
         elif action == "error":
-            return f"Подпись: {t.caption}" + (f"\n\nОшибка: {t.error}" if t.error else "")
+            if getattr(t, "platform", "") == "youtube":
+                txt = f"Заголовок: {t.title}\n\nОписание:\n{t.description}"
+                if t.url:
+                    txt += f"\n\nСсылка: {t.url}"
+            else:
+                txt = f"Подпись: {t.caption}"
+            return txt + (f"\n\nОшибка: {t.error}" if t.error else "")
         return True
 
     def tt_stats(self, open_id):
@@ -650,6 +683,20 @@ class Api:
         a = self._store.get(open_id)
         if not a:
             return {"ok": False, "error": "Аккаунт не найден"}
+        if a.platform == "youtube":
+            from . import youtube
+
+            try:
+                c = self._tt_creds()
+                if youtube.refresh_if_needed(a, c["yt_id"], c["yt_secret"]):
+                    self._store.save()
+                vids = youtube.list_videos(a, 20)
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error": str(e)}
+            rows = [{"title": v["title"], "date": ".".join(reversed(v["published"][:10].split("-"))),
+                     "views": v["views"], "likes": v["likes"], "comments": v["comments"], "shares": "—",
+                     "url": v["url"]} for v in vids]
+            return {"ok": True, "rows": rows}
         try:
             c = self._tt_creds()
             if tiktok.refresh_if_needed(a, c["key"], c["secret"]):
@@ -673,7 +720,7 @@ class Api:
         d = self._settings.output_dir
         os.makedirs(d, exist_ok=True)
         safe = "".join(ch for ch in str(account_title) if ch.isalnum() or ch in " _-")[:40].strip() or "аккаунт"
-        path = os.path.join(d, f"Статистика TikTok — {safe} — {time.strftime('%Y-%m-%d')}.csv")
+        path = os.path.join(d, f"Статистика — {safe} — {time.strftime('%Y-%m-%d')}.csv")
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
             w.writerow(["Дата", "Название", "Просмотры", "Лайки", "Комментарии", "Репосты", "Ссылка"])

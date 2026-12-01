@@ -102,6 +102,14 @@ class Settings:
     tt_hashtags: str = "#fyp #рекомендации"
     tt_interval: float = 15.0         # минут между публикациями в одном аккаунте
 
+    # --- YouTube Shorts ---
+    yt_client_id: str = ""
+    yt_client_secret: str = ""
+    yt_port: int = 8766
+    yt_title: str = "{title} — часть {part}"
+    yt_description: str = "{title}\nЧасть {part} из {total}"
+    yt_tags: str = "#shorts"
+
     tt_schedule: str = "interval"     # interval — пауза между постами | slots — в заданное время
     tt_slots: str = "10:00, 14:00, 19:00"
 

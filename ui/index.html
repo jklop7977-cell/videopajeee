@@ -20,7 +20,7 @@
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg>
     <span class="badge" id="badge-cut" hidden></span>
   </button>
-  <button class="rail-btn" data-page="publish" aria-label="Публикация в TikTok" title="Публикация в TikTok">
+  <button class="rail-btn" data-page="publish" aria-label="Публикация в TikTok и YouTube Shorts" title="Публикация: TikTok и YouTube Shorts">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>
     <span class="badge" id="badge-publish" hidden></span>
   </button>
@@ -106,22 +106,23 @@
   <!-- ============ ПУБЛИКАЦИЯ ============ -->
   <section class="page" id="page-publish" hidden>
     <header class="page-head">
-      <h1>Публикация в TikTok</h1>
+      <h1>Публикация: TikTok и YouTube Shorts</h1>
       <span class="stats" id="pub-stats"></span>
     </header>
 
     <div class="pub-grid">
       <div class="card">
         <div class="card-head">
-          <h2>Аккаунты</h2>
+          <h2>Аккаунты и каналы</h2>
           <div class="row-gap">
             <button class="btn ghost small" id="btn-keys">Ключи API</button>
-            <button class="btn accent small" id="btn-connect">+ Подключить</button>
+            <button class="btn accent small" id="btn-connect">+ TikTok</button>
+            <button class="btn yt small" id="btn-connect-yt">+ YouTube</button>
           </div>
         </div>
-        <div class="warn" id="keys-warn" hidden>Сначала укажите ключи своего приложения TikTok — кнопка «Ключи API». Это делается один раз.</div>
+        <div class="warn" id="keys-warn" hidden>Сначала укажите ключи своего приложения TikTok и/или проекта Google — кнопка «Ключи API». Это делается один раз.</div>
         <div class="accounts" id="accounts"></div>
-        <div class="empty small" id="accounts-empty">Пока нет аккаунтов. Нажмите «+ Подключить» — откроется браузер со входом в TikTok.</div>
+        <div class="empty small" id="accounts-empty">Пока ничего не подключено. «+ TikTok» или «+ YouTube» откроет браузер со входом.</div>
       </div>
 
       <div class="card">
@@ -134,6 +135,7 @@
             <button data-seg="tt_distribution" data-v="all">Каждый ролик во все</button>
           </div>
         </div>
+        <div class="plat-label"><span class="pbadge tt">TikTok</span></div>
         <div class="field">
           <label class="field-label" for="tt_caption">Подпись</label>
           <input id="tt_caption" data-k="tt_caption" spellcheck="false">
@@ -142,6 +144,19 @@
         <div class="field">
           <label class="field-label" for="tt_hashtags">Хэштеги</label>
           <input id="tt_hashtags" data-k="tt_hashtags" spellcheck="false">
+        </div>
+        <div class="plat-label"><span class="pbadge yt">YouTube Shorts</span></div>
+        <div class="field">
+          <label class="field-label" for="yt_title">Заголовок (до 100 символов, #shorts добавится сам)</label>
+          <input id="yt_title" data-k="yt_title" spellcheck="false">
+        </div>
+        <div class="field">
+          <label class="field-label" for="yt_description">Описание</label>
+          <textarea id="yt_description" data-k="yt_description" rows="2" spellcheck="false" style="font-family:var(--font);font-size:14px"></textarea>
+        </div>
+        <div class="field">
+          <label class="field-label" for="yt_tags">Хэштеги и теги</label>
+          <input id="yt_tags" data-k="yt_tags" spellcheck="false">
         </div>
         <div class="field">
           <span class="field-label">Когда выкладывать</span>
@@ -155,7 +170,7 @@
           <div class="unit"><input id="tt_interval" data-k="tt_interval" class="num"><span>мин</span></div>
         </div>
         <div class="field" id="sched-slots">
-          <label class="field-label" for="tt_slots">Время публикаций (каждый аккаунт — один ролик в каждое время)</label>
+          <label class="field-label" for="tt_slots">Время публикаций (каждый аккаунт и канал — один ролик в каждое время)</label>
           <input id="tt_slots" data-k="tt_slots" spellcheck="false" placeholder="10:00, 14:00, 19:00">
           <span class="hint">Программа должна быть открыта в это время.</span>
         </div>
@@ -243,7 +258,7 @@
     </header>
     <div class="stat-tiles" id="stat-tiles"></div>
     <div class="table-wrap"><table class="stats-table" id="stats-table"></table></div>
-    <div class="empty small" id="stats-empty">Выберите аккаунт и нажмите «Обновить»: покажу последние 20 роликов с просмотрами и лайками. Нужен доступ video.list в приложении TikTok.</div>
+    <div class="empty small" id="stats-empty">Выберите аккаунт TikTok или канал YouTube и нажмите «Обновить»: покажу последние 20 роликов с просмотрами и лайками. Для TikTok нужен доступ video.list в приложении TikTok.</div>
   </section>
 
   <!-- ============ ЖУРНАЛ ============ -->

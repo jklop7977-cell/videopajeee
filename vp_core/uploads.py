@@ -10,7 +10,7 @@ import re
 import threading
 import time
 
-from . import tiktok
+from . import tiktok, youtube
 from .config import app_dir
 from .qc import check_for_upload
 
@@ -70,12 +70,17 @@ def title_part_from_file(path: str):
 
 
 class UploadTask:
-    def __init__(self, path, account: tiktok.Account, caption):
+    def __init__(self, path, account: tiktok.Account, caption, title="", description="", tags=None):
         self.id = next(_ids)
         self.path = path
         self.open_id = account.open_id
+        self.platform = account.platform
         self.account_title = account.title
-        self.caption = caption
+        self.caption = caption          # TikTok: подпись; YouTube: заголовок
+        self.title = title
+        self.description = description
+        self.tags = list(tags or [])
+        self.url = ""
         self.state = QUEUED
         self.detail = ""
         self.progress = 0.0
@@ -99,33 +104,48 @@ class UploadManager:
         self.lock = threading.RLock()
         self.next_allowed: dict[str, float] = {}
         self._rr = 0
+        self._rr_by = {}
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     # -------------------------------------------------------------- постановка
-    def add(self, path, account: tiktok.Account, caption):
-        t = UploadTask(path, account, caption)
+    def add(self, path, account: tiktok.Account, caption, title="", description="", tags=None):
+        t = UploadTask(path, account, caption, title, description, tags)
         with self.lock:
             self.tasks.append(t)
         return t
 
-    def enqueue_files(self, files, accounts, distribution, template, tags, total=None, title=None):
-        """distribution: 'round' — по очереди на аккаунты, 'all' — каждый ролик во все."""
+    def enqueue_files(self, files, accounts, distribution, template, tags, total=None, title=None, yt=None):
+        """distribution: 'round' — по очереди на аккаунты, 'all' — каждый ролик во все.
+        Раздача идёт отдельно внутри каждой площадки: ролик уходит и в TikTok, и на канал Shorts.
+        yt — шаблоны YouTube: {"title": ..., "description": ..., "tags": ...}."""
         if not accounts:
-            raise tiktok.TikTokError("Нет включённых аккаунтов TikTok")
+            raise tiktok.TikTokError("Нет включённых аккаунтов TikTok или каналов YouTube")
+        yt = yt or {}
         files = list(files)
         total = total or len(files)
+        groups = {}
+        for a in accounts:
+            groups.setdefault(a.platform, []).append(a)
         added = []
         for f in files:
             f_title, part = title_part_from_file(f)
             f_title = title or f_title
-            if distribution == "all":
-                targets = accounts
-            else:
-                targets = [accounts[self._rr % len(accounts)]]
-                self._rr += 1
-            for acc in targets:
-                cap = tiktok.build_caption(template, f_title, part, total, tags, acc.extra_tags)
-                added.append(self.add(f, acc, cap))
+            for platform, accs in groups.items():
+                if distribution == "all":
+                    targets = accs
+                else:
+                    k = self._rr_by.get(platform, 0)
+                    targets = [accs[k % len(accs)]]
+                    self._rr_by[platform] = k + 1
+                for acc in targets:
+                    if platform == "youtube":
+                        head, desc, tg = youtube.build_texts(
+                            yt.get("title", "{title} — часть {part}"), yt.get("description", "{title}"),
+                            f_title, part, total, yt.get("tags", tags), acc.extra_tags)
+                        added.append(self.add(f, acc, head, head, desc, tg))
+                    else:
+                        cap = tiktok.build_caption(template, f_title, part, total, tags, acc.extra_tags)
+                        added.append(self.add(f, acc, cap))
         return added
 
     # -------------------------------------------------------------- управление
@@ -140,7 +160,7 @@ class UploadManager:
             if t.state in (FAILED, CANCELLED) and t in self.tasks:
                 acc = self.store.get(t.open_id)
                 if acc:
-                    n = UploadTask(t.path, acc, t.caption)
+                    n = UploadTask(t.path, acc, t.caption, t.title, t.description, t.tags)
                     self.tasks[self.tasks.index(t)] = n
 
     def remove(self, t: UploadTask):
@@ -185,6 +205,29 @@ class UploadManager:
                 t.thread = threading.Thread(target=self._run, args=(t,), daemon=True)
                 t.thread.start()
 
+    def _run_youtube(self, t: UploadTask, acc, cfg):
+        t.detail = "Проверка входа…"
+        if youtube.refresh_if_needed(acc, cfg.get("yt_id", ""), cfg.get("yt_secret", "")):
+            self.store.save()
+        t.detail = "Проверка ролика…"
+        problem = check_for_upload(t.path, youtube.SHORTS_MAX_SEC)
+        if problem:
+            raise youtube.YouTubeError(f"Ролик не подходит для Shorts: {problem}")
+
+        def prog(frac):
+            t.progress = frac
+            t.detail = f"Загрузка {frac * 100:.0f}%"
+
+        vid = youtube.upload_video(acc, t.path, t.title or t.caption, t.description, t.tags, prog, t.cancel_event)
+        t.publish_id = vid
+        t.url = f"https://youtube.com/shorts/{vid}"
+        t.progress = 1.0
+        t.state = DONE
+        t.detail = {"public": "Опубликовано", "unlisted": "Загружено (по ссылке)",
+                    "private": "Загружено (только мне)"}.get(acc.privacy, "Загружено") + " · " + t.url
+        self.log(f"[YouTube] {acc.title}: {os.path.basename(t.path)} — {t.detail}")
+        log_publication(t, acc, t.detail)
+
     def _run(self, t: UploadTask):
         cfg = self.creds()
         key, secret = cfg["key"], cfg["secret"]
@@ -194,6 +237,9 @@ class UploadManager:
                 raise tiktok.TikTokError("Аккаунт отключён в программе")
             if not os.path.exists(t.path):
                 raise tiktok.TikTokError("Файл ролика не найден")
+            if t.platform == "youtube":
+                self._run_youtube(t, acc, cfg)
+                return
             t.detail = "Проверка входа…"
             if tiktok.refresh_if_needed(acc, key, secret):
                 self.store.save()
@@ -235,7 +281,7 @@ class UploadManager:
                 t.state = FAILED
                 t.error = str(e)
                 t.detail = str(e).splitlines()[0][:150]
-                self.log(f"[TikTok] {t.account_title}: ошибка — {e}")
+                self.log(f"[{'YouTube' if t.platform == 'youtube' else 'TikTok'}] {t.account_title}: ошибка — {e}")
         finally:
             with self.lock:
                 if t.state == DONE:

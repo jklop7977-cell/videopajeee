@@ -193,6 +193,9 @@ function renderModeParams(keepFocus = false) {
 const POS = { frame: "Строго по центру кадра", seam: "На стыке видео", top: "Сверху основного", center: "По центру основного", bottom: "Снизу основного" };
 const FIT = { crop: "Обрезать края", blur: "Целиком + размытый фон", fit: "Целиком + чёрные полосы" };
 const PRIV = { PUBLIC_TO_EVERYONE: "Всем", MUTUAL_FOLLOW_FRIENDS: "Друзьям", FOLLOWER_OF_CREATOR: "Подписчикам", SELF_ONLY: "Только мне" };
+const YT_PRIV = { public: "Всем", unlisted: "По ссылке", private: "Только мне" };
+let YT_REDIRECT = "";
+const isYT = (a) => a && a.platform === "youtube";
 const QUALITY = { 18: "максимальное", 20: "высокое", 23: "среднее", 26: "экономное" };
 const PRESET = { ultrafast: "очень быстро", veryfast: "быстро", fast: "средне", medium: "медленно, файлы меньше" };
 
@@ -286,7 +289,7 @@ function renderSide() {
     ["texts", "Надписи", [S.hook_enabled ? "заголовок в начале" : "", (S.texts || []).length ? `${S.texts.length} своих` : ""].filter(Boolean).join(" · ") || "Нет надписей"],
     ["filler", "Сдвг-видео", fillerTxt],
     ["banners", "Баннеры", (S.banners || []).length ? `${S.banners.length} шт. · ${bmode}` : "Нет баннеров"],
-    ["publish", "Публикация в TikTok", accOn ? `${accOn} акк. · ${S.tt_auto ? "авто" : "вручную"} · ${S.tt_distribution === "all" ? "во все" : "по очереди"} · ${S.tt_schedule === "slots" ? "в " + S.tt_slots : "пауза " + S.tt_interval + " мин"}` : "Аккаунты не подключены"],
+    ["publish", "Публикация", accOn ? `${[ACCOUNTS.filter((a) => a.enabled && !isYT(a)).length ? ACCOUNTS.filter((a) => a.enabled && !isYT(a)).length + " TikTok" : "", ACCOUNTS.filter((a) => a.enabled && isYT(a)).length ? ACCOUNTS.filter((a) => a.enabled && isYT(a)).length + " YouTube" : ""].filter(Boolean).join(" + ")} · ${S.tt_auto ? "авто" : "вручную"} · ${S.tt_distribution === "all" ? "во все" : "по очереди"} · ${S.tt_schedule === "slots" ? "в " + S.tt_slots : "пауза " + S.tt_interval + " мин"}` : "Аккаунты не подключены"],
     ["quality", "Качество", `${S.out_width}p · ${QUALITY[S.crf] || "CRF " + S.crf} · ${S.fps} кадров · до ${S.max_height}p с YouTube`],
     ["output", "Сохранение", `${shortPath(S.output_dir)} · одновременно ${S.parallel}`],
   ];
@@ -664,9 +667,11 @@ function renderAccounts() {
   const box = $("#accounts");
   box.innerHTML = ACCOUNTS.map((a) => `
     <div class="acc${a.enabled ? "" : " off"}">
-      <div class="avatar">${esc((a.name || a.username || "?").trim().charAt(0).toUpperCase())}</div>
+      <div class="avatar${isYT(a) ? " yt" : ""}">${esc((a.name || a.username || "?").trim().charAt(0).toUpperCase())}</div>
       <div style="min-width:0"><div class="acc-name">${esc(a.title)}</div>
-        <div class="acc-sub"><span class="chip">${a.mode === "inbox" ? "В черновики" : "Сразу пост"}</span>${a.mode === "inbox" ? "" : `<span class="chip">${esc(PRIV[a.privacy] || a.privacy)}</span>`}${a.extra_tags ? `<span class="chip">${esc(a.extra_tags)}</span>` : ""}</div></div>
+        <div class="acc-sub"><span class="pbadge ${isYT(a) ? "yt" : "tt"}">${isYT(a) ? "YouTube" : "TikTok"}</span>${isYT(a)
+          ? `<span class="chip">${esc(YT_PRIV[a.privacy] || a.privacy)}</span>`
+          : `<span class="chip">${a.mode === "inbox" ? "В черновики" : "Сразу пост"}</span>${a.mode === "inbox" ? "" : `<span class="chip">${esc(PRIV[a.privacy] || a.privacy)}</span>`}`}${a.extra_tags ? `<span class="chip">${esc(a.extra_tags)}</span>` : ""}</div></div>
       <div class="row-gap">
         <input type="checkbox" class="switch" data-acc-toggle="${esc(a.open_id)}" ${a.enabled ? "checked" : ""} aria-label="Публиковать в этот аккаунт" title="Публиковать в этот аккаунт">
         <button class="icon-btn" data-acc-edit="${esc(a.open_id)}" aria-label="Настроить" title="Настроить">${icon("edit")}</button>
@@ -674,7 +679,7 @@ function renderAccounts() {
       </div>
     </div>`).join("");
   $("#accounts-empty").hidden = ACCOUNTS.length > 0;
-  $("#keys-warn").hidden = !!(S.tt_client_key && S.tt_client_secret);
+  $("#keys-warn").hidden = !!((S.tt_client_key && S.tt_client_secret) || (S.yt_client_id && S.yt_client_secret));
 }
 function renderCaptionExample() {
   api("caption_example", S.tt_caption, S.tt_hashtags).then((c) => { $("#caption-example").innerHTML = `<b>Пример:</b> ${esc(c)}`; });
@@ -697,7 +702,7 @@ function renderUploads(ups) {
     }
     const r = el._, p = el._prev || {};
     if (t.file !== p.file) r.title.textContent = t.file;
-    const meta = [t.account, t.detail].filter(Boolean).join(" · ");
+    const meta = [(t.platform === "youtube" ? "YouTube · " : "TikTok · ") + t.account, t.detail].filter(Boolean).join(" · ");
     if (meta !== p.meta) r.meta.textContent = meta;
     r.fill.style.width = `${Math.round(t.progress * 100)}%`;
     r.bar.className = "bar" + (t.key === "done" ? " ok" : "");
@@ -745,6 +750,24 @@ function editAccount(openId) {
   const a = ACCOUNTS.find((x) => x.open_id === openId);
   if (!a) return;
   const opt = (obj, cur) => Object.entries(obj).map(([k, v]) => `<option value="${k}"${k === cur ? " selected" : ""}>${v}</option>`).join("");
+  if (isYT(a)) {
+    modal(a.title, `
+      <label class="switch-row"><span>Публиковать на этот канал</span><input type="checkbox" class="switch" id="m-on" ${a.enabled ? "checked" : ""}></label>
+      <div class="field"><label class="field-label" for="m-priv">Кто видит Shorts</label><select id="m-priv">${opt(YT_PRIV, a.privacy)}</select>
+        <span class="hint">Пока проект Google не прошёл проверку YouTube, загруженные через API ролики будут приватными.</span></div>
+      <div class="field"><label class="field-label" for="m-tags">Доп. хэштеги этого канала</label><input id="m-tags" value="${esc(a.extra_tags)}" spellcheck="false"></div>
+      <div class="note" id="m-info"></div>`,
+      [{ text: "Проверить канал", on: () => {
+          $("#m-info").textContent = "Спрашиваю YouTube…";
+          api("tt_account_check", openId).then((r) => { $("#m-info").textContent = r.ok ? `Канал: ${r.username} · Shorts до ${r.maxSec} сек` : "Ошибка: " + r.error; });
+          return false;
+        } },
+       { text: "Отмена" },
+       { text: "Сохранить", cls: "accent", on: () => {
+          api("tt_account_update", openId, { enabled: $("#m-on").checked, privacy: $("#m-priv").value, extra_tags: $("#m-tags").value.trim() }).then(poll);
+        } }]);
+    return;
+  }
   modal(a.title, `
     <label class="switch-row"><span>Публиковать в этот аккаунт</span><input type="checkbox" class="switch" id="m-on" ${a.enabled ? "checked" : ""}></label>
     <div class="field"><label class="field-label" for="m-mode">Режим</label><select id="m-mode">${opt({ direct: "Сразу публиковать", inbox: "В черновики (доделать в приложении TikTok)" }, a.mode)}</select></div>
@@ -770,7 +793,8 @@ function editAccount(openId) {
 }
 
 function keysModal(thenConnect = false) {
-  modal("Ключи TikTok API", `
+  modal("Ключи API", `
+    <div class="plat-label"><span class="pbadge tt">TikTok</span></div>
     <ol class="steps">
       <li>Откройте developers.tiktok.com → Manage apps → Connect an app.</li>
       <li>Добавьте Login Kit (платформа Desktop) и Content Posting API с Direct Post. Скоупы: user.info.basic, video.upload, video.publish, video.list.</li>
@@ -783,28 +807,43 @@ function keysModal(thenConnect = false) {
       <div class="field"><label class="field-label" for="k-port">Порт для входа</label><input id="k-port" class="num" style="width:100%" value="${esc(S.tt_port)}"></div>
       <div class="field"><span class="field-label">Redirect URI</span><div class="pick"><input id="k-uri" readonly value="${esc(REDIRECT)}"><button class="btn ghost small" id="k-copy">Копировать</button></div></div>
     </div>
+    <div class="plat-label" style="margin-top:8px"><span class="pbadge yt">YouTube Shorts</span></div>
+    <ol class="steps">
+      <li>Откройте console.cloud.google.com, создайте проект и включите «YouTube Data API v3».</li>
+      <li>«OAuth consent screen»: тип External, добавьте себя в Test users (или нажмите Publish app — тогда вход не будет слетать каждые 7 дней).</li>
+      <li>«Credentials» → Create credentials → OAuth client ID → тип «Desktop app».</li>
+      <li>Скопируйте сюда Client ID и Client secret.</li>
+    </ol>
+    <div class="field"><label class="field-label" for="g-id">Client ID</label><input id="g-id" value="${esc(S.yt_client_id)}" spellcheck="false"></div>
+    <div class="field"><label class="field-label" for="g-sec">Client secret</label><input id="g-sec" type="password" value="${esc(S.yt_client_secret)}"></div>
+    <div class="field inline"><label class="field-label" for="g-port">Порт для входа Google</label><input id="g-port" class="num" value="${esc(S.yt_port)}"></div>
     <p class="note">Ключи и токены хранятся только на этом компьютере.</p>`,
     [{ text: "Отмена" }, { text: "Сохранить", cls: "accent", on: () => {
         S.tt_client_key = $("#k-key").value.trim(); S.tt_client_secret = $("#k-sec").value.trim(); S.tt_port = $("#k-port").value.trim();
-        flushSave().then((r) => { if (r.ok) { renderAccounts(); if (thenConnect) connect(); } else toast(r.error, true); });
+        S.yt_client_id = $("#g-id").value.trim(); S.yt_client_secret = $("#g-sec").value.trim(); S.yt_port = $("#g-port").value.trim();
+        flushSave().then((r) => { if (r.ok) { renderAccounts(); if (thenConnect) connect(thenConnect === "youtube" ? "youtube" : "tiktok"); } else toast(r.error, true); });
       } }]);
   $("#k-port").addEventListener("input", (e) => ($("#k-uri").value = `http://localhost:${e.target.value}/callback/`));
   $("#k-copy").addEventListener("click", () => { const i = $("#k-uri"); i.select(); navigator.clipboard && navigator.clipboard.writeText(i.value).catch(() => {}); toast("Скопировано"); });
 }
 let loginTimer = null;
-async function connect() {
-  if (!(S.tt_client_key && S.tt_client_secret)) return keysModal(true);
-  const r = await api("tt_login_start");
+async function connect(platform = "tiktok") {
+  const yt = platform === "youtube";
+  if (yt ? !(S.yt_client_id && S.yt_client_secret) : !(S.tt_client_key && S.tt_client_secret)) return keysModal(yt ? "youtube" : true);
+  const r = await api("tt_login_start", platform);
   if (!r.ok) return toast(r.error, true);
-  modal("Вход в TikTok", `<div style="display:flex;gap:16px;align-items:center"><div class="spinner"></div>
-    <div class="note">Браузер открылся сам. Войдите в нужный аккаунт и нажмите «Разрешить».<br>Чтобы подключить другой аккаунт, сначала выйдите из текущего на tiktok.com.</div></div>`,
+  const title = yt ? "Вход в YouTube" : "Вход в TikTok";
+  modal(title, `<div style="display:flex;gap:16px;align-items:center"><div class="spinner"></div>
+    <div class="note">${yt
+      ? "Браузер открылся сам. Выберите аккаунт Google и канал, затем нажмите «Разрешить». Если Google пишет «приложение не проверено» — это ваш собственный проект: «Дополнительно» → «Перейти»."
+      : "Браузер открылся сам. Войдите в нужный аккаунт и нажмите «Разрешить».<br>Чтобы подключить другой аккаунт, сначала выйдите из текущего на tiktok.com."}</div></div>`,
     [{ text: "Отмена", on: () => { api("tt_login_cancel"); } }]);
   clearInterval(loginTimer);
   loginTimer = setInterval(async () => {
     const st = (await api("state", LOG_N)).login;
     if (st.state === "waiting") return;
     clearInterval(loginTimer);
-    if ($("#modal-title").textContent === "Вход в TikTok") closeModal();
+    if ($("#modal-title").textContent.startsWith("Вход в ")) closeModal();
     if (st.state === "done") toast("Подключён аккаунт: " + st.title);
     else if (st.state === "error") toast(st.error, true);
     poll();
@@ -921,7 +960,8 @@ function wire() {
   $("#btn-clear-up").addEventListener("click", () => api("clear_finished").then(poll));
   $("#drawer-back").addEventListener("click", closeDrawer);
   $("#btn-keys").addEventListener("click", () => keysModal(false));
-  $("#btn-connect").addEventListener("click", connect);
+  $("#btn-connect").addEventListener("click", () => connect("tiktok"));
+  $("#btn-connect-yt").addEventListener("click", () => connect("youtube"));
   $("#btn-upload-files").addEventListener("click", async () => {
     await flushSave();
     const r = await api("tt_upload_files");
@@ -1015,7 +1055,7 @@ let STATS_ROWS = [];
 function renderStatsAccounts() {
   const sel = $("#stats-acc");
   const cur = sel.value;
-  sel.innerHTML = ACCOUNTS.map((a) => `<option value="${esc(a.open_id)}"${a.open_id === cur ? " selected" : ""}>${esc(a.title)}</option>`).join("") || `<option value="">Нет аккаунтов</option>`;
+  sel.innerHTML = ACCOUNTS.map((a) => `<option value="${esc(a.open_id)}"${a.open_id === cur ? " selected" : ""}>${isYT(a) ? "YouTube" : "TikTok"} · ${esc(a.title)}</option>`).join("") || `<option value="">Нет аккаунтов</option>`;
 }
 function renderStats() {
   const fmt = (n) => Number(n || 0).toLocaleString("ru-RU");

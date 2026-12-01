@@ -74,6 +74,13 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .btn.ghost { background: transparent; border-color: var(--line-2); color: var(--text-2); }
 .btn.ghost:hover { background: #1C1D22; }
 .url-row .btn.ghost { height: 48px; }
+.btn.yt { background: #FF3B3B; color: #fff; }
+.btn.yt:hover { filter: brightness(1.08); }
+.pbadge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+.pbadge.tt { background: rgba(255, 138, 61, .16); color: #FFB077; }
+.pbadge.yt { background: rgba(255, 59, 59, .16); color: #FF8A8A; }
+.plat-label { margin-top: 4px; }
+.avatar.yt { background: #FF3B3B; color: #fff; }
 .btn.danger { background: var(--err-soft); color: var(--err); }
 .btn:disabled { opacity: .5; cursor: default; }
 .link { border: 0; background: none; color: var(--accent-2); padding: 0; font-size: 13px; }

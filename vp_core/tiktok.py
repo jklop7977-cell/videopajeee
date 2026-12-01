@@ -95,6 +95,7 @@ def _api(method, path, token, json_body=None):
 @dataclass
 class Account:
     open_id: str
+    platform: str = "tiktok"    # tiktok | youtube
     name: str = ""
     username: str = ""
     access_token: str = ""
