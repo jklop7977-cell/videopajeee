@@ -25,7 +25,8 @@ from .config import app_dir
 AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/"
 TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/"
 API = "https://open.tiktokapis.com/v2"
-SCOPES = "user.info.basic,video.upload,video.publish,video.list"
+SCOPES = "user.info.basic,video.upload,video.publish"
+SCOPE_STATS = ",video.list"  # статистика: нужен продукт Display API в кабинете TikTok
 
 PRIVACY_LEVELS = [
     ("PUBLIC_TO_EVERYONE", "Всем"),
@@ -186,7 +187,7 @@ def _token_call(form):
 
 
 def login(client_key: str, client_secret: str, port: int = 8765, timeout: float = 300,
-          cancel_event: threading.Event | None = None) -> Account:
+          cancel_event: threading.Event | None = None, stats: bool = False) -> Account:
     """Открывает браузер со входом в TikTok и ждёт возврата на localhost."""
     if not client_key or not client_secret:
         raise TikTokError("Сначала впишите Client key и Client secret своего приложения TikTok")
@@ -228,7 +229,7 @@ def login(client_key: str, client_secret: str, port: int = 8765, timeout: float 
     srv.timeout = 0.5
     params = {
         "client_key": client_key,
-        "scope": SCOPES,
+        "scope": SCOPES + (SCOPE_STATS if stats else ""),
         "response_type": "code",
         "redirect_uri": redirect,
         "state": state,

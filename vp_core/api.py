@@ -634,7 +634,8 @@ class Api:
 
                     acc = youtube.login(s.yt_client_id, s.yt_client_secret, s.yt_port, cancel_event=cancel)
                 else:
-                    acc = tiktok.login(s.tt_client_key, s.tt_client_secret, s.tt_port, cancel_event=cancel)
+                    acc = tiktok.login(s.tt_client_key, s.tt_client_secret, s.tt_port, cancel_event=cancel,
+                                         stats=bool(s.tt_stats))
                 self._store.upsert(acc)
                 self._log(f"[{'YouTube' if platform == 'youtube' else 'TikTok'}] Подключён: {acc.title}")
                 self._login = {"state": "done", "title": acc.title}

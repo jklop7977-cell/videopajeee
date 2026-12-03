@@ -833,12 +833,13 @@ function keysModal(thenConnect = false) {
     <div class="plat-label"><span class="pbadge tt">TikTok</span></div>
     <ol class="steps">
       <li>Откройте developers.tiktok.com → Manage apps → Connect an app.</li>
-      <li>Добавьте Login Kit (платформа Desktop) и Content Posting API с Direct Post. Скоупы: user.info.basic, video.upload, video.publish, video.list.</li>
+      <li>Добавьте Login Kit (платформа Desktop) и Content Posting API с Direct Post. Скоупы: user.info.basic, video.upload, video.publish.</li>
       <li>В Login Kit впишите Redirect URI из поля ниже.</li>
       <li>Скопируйте сюда Client key и Client secret.</li>
     </ol>
     <div class="field"><label class="field-label" for="k-key">Client key</label><input id="k-key" value="${esc(S.tt_client_key)}" spellcheck="false"></div>
     <div class="field"><label class="field-label" for="k-sec">Client secret</label><input id="k-sec" type="password" value="${esc(S.tt_client_secret)}"></div>
+    <label class="switch-row"><span>Статистика роликов (нужен продукт Display API, права video.list)</span><input type="checkbox" class="switch" id="k-stats" ${S.tt_stats ? "checked" : ""}></label>
     <div class="grid2">
       <div class="field"><label class="field-label" for="k-port">Порт для входа</label><input id="k-port" class="num" style="width:100%" value="${esc(S.tt_port)}"></div>
       <div class="field"><span class="field-label">Redirect URI</span><div class="pick"><input id="k-uri" readonly value="${esc(REDIRECT)}"><button class="btn ghost small" id="k-copy">Копировать</button></div></div>
@@ -855,7 +856,7 @@ function keysModal(thenConnect = false) {
     <div class="field inline"><label class="field-label" for="g-port">Порт для входа Google</label><input id="g-port" class="num" value="${esc(S.yt_port)}"></div>
     <p class="note">Ключи и токены хранятся только на этом компьютере.</p>`,
     [{ text: "Отмена" }, { text: "Сохранить", cls: "accent", on: () => {
-        S.tt_client_key = $("#k-key").value.trim(); S.tt_client_secret = $("#k-sec").value.trim(); S.tt_port = $("#k-port").value.trim();
+        S.tt_client_key = $("#k-key").value.trim(); S.tt_client_secret = $("#k-sec").value.trim(); S.tt_port = $("#k-port").value.trim(); S.tt_stats = $("#k-stats").checked;
         S.yt_client_id = $("#g-id").value.trim(); S.yt_client_secret = $("#g-sec").value.trim(); S.yt_port = $("#g-port").value.trim();
         flushSave().then((r) => { if (r.ok) { renderAccounts(); if (thenConnect) connect(thenConnect === "youtube" ? "youtube" : "tiktok"); } else toast(r.error, true); });
       } }]);

@@ -168,7 +168,7 @@ ffmpeg отдельно ставить не нужно: он приезжает 
 **Один раз настроить приложение TikTok:**
 1. Зайдите на https://developers.tiktok.com → *Manage apps* → *Connect an app*.
 2. Добавьте продукты **Login Kit** (платформа *Desktop*) и **Content Posting API** (включите *Direct Post*).
-   Скоупы: `user.info.basic`, `video.upload`, `video.publish`, `video.list` (последний нужен для статистики).
+   Скоупы: `user.info.basic`, `video.upload`, `video.publish`. Для статистики роликов добавьте продукт **Display API** (скоуп `video.list`) и включите галочку «Статистика роликов» в окне «Ключи API».
 3. В Login Kit добавьте Redirect URI: `http://localhost:8765/callback/` (точный адрес с вашим портом показан в окне «Ключи API»).
 4. В программе: раздел **«Публикация в TikTok» → «Ключи API»**, вставьте *Client key* и *Client secret*.
 

@@ -104,6 +104,7 @@ class Settings:
     tt_client_key: str = ""
     tt_client_secret: str = ""
     tt_port: int = 8765
+    tt_stats: bool = False            # запрашивать доступ video.list (нужен продукт Display API)
     tt_auto: bool = False             # выкладывать готовые ролики автоматически
     tt_distribution: str = "round"    # round — по очереди на аккаунты, all — во все аккаунты
     tt_caption: str = "{title} | часть {part}"
