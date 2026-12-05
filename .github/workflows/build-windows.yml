@@ -148,7 +148,14 @@ jobs:
           mkdir -p dmg
           cp -R dist/SlopMaker.app dmg/
           ln -s /Applications dmg/Applications
-          hdiutil create -volname "SlopMaker" -srcfolder dmg -ov -format UDZO "SlopMaker-mac-${{ matrix.arch }}.dmg"
+          # hdiutil на машинах GitHub иногда падает с «Resource busy» — повторяем
+          for i in 1 2 3 4 5; do
+            sync
+            hdiutil create -volname "SlopMaker" -srcfolder dmg -ov -format UDZO "SlopMaker-mac-${{ matrix.arch }}.dmg" && break
+            echo "hdiutil не смог (попытка $i), жду и повторяю"
+            sleep $((i * 10))
+          done
+          test -f "SlopMaker-mac-${{ matrix.arch }}.dmg"
           ls -la *.dmg
       - uses: actions/upload-artifact@v4
         with:
