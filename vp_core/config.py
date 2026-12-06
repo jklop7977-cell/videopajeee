@@ -83,7 +83,10 @@ class Settings:
     filler_enabled: bool = True
     filler_dir: str = ""
     main_position: str = "top"  # top | bottom
-    main_ratio: int = 50        # % высоты кадра под основное видео
+    main_ratio: int = 50        # % высоты кадра под основное видео (для main_format = ratio)
+    # формат верхней части: ratio — доля экрана, source — как у самого видео (без обрезки краёв),
+    # или фиксированный 16:9 | 4:3 | 1:1 | 4:5
+    main_format: str = "ratio"
     main_fit: str = "crop"      # crop | blur | fit
     out_width: int = 1080
     out_height: int = 1920

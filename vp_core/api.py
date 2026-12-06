@@ -74,6 +74,8 @@ def settings_from_dict(d: dict, base: Settings) -> Settings:
             raise ValueError(_FIELD_NAMES.get(f.name, f.name) + ": непонятное значение") from None
         setattr(s, f.name, v)
     s.main_ratio = max(30, min(70, s.main_ratio))
+    if s.main_format not in ("ratio", "source", "16:9", "4:3", "1:1", "4:5"):
+        s.main_format = "ratio"
     s.parallel = max(1, min(16, s.parallel))
     s.tt_interval = max(0.0, s.tt_interval)
     if s.split_mode in ("parts", "both") and s.parts < 1:

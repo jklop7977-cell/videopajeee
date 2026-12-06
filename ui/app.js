@@ -117,6 +117,7 @@ function flushSave() {
 function setVal(k, v, rerender = true) {
   S[k] = v;
   scheduleSave();
+  if (k === "main_format") updateRatio();
   if (rerender) { renderSegs(); renderModeParams(); renderSide(); renderSchedule(); }
 }
 
@@ -200,9 +201,19 @@ const isYT = (a) => a && a.platform === "youtube";
 const QUALITY = { 18: "максимальное", 20: "высокое", 23: "среднее", 26: "экономное" };
 const PRESET = { ultrafast: "очень быстро", veryfast: "быстро", fast: "средне", medium: "медленно, файлы меньше" };
 
+// доля высоты кадра (в %) под основное видео — так же, как считает монтаж (render.main_height)
+const MAIN_FORMATS = { "16:9": 16 / 9, "4:3": 4 / 3, "1:1": 1, "4:5": 0.8 };
+const FORMAT_LABEL = { ratio: "Доля экрана", source: "Как в видео", "16:9": "16:9", "4:3": "4:3", "1:1": "1:1", "4:5": "4:5" };
+function mainPct() {
+  const f = S.main_format || "ratio";
+  if (f === "ratio") return Number(S.main_ratio) || 50;
+  const W = Number(S.out_width) || 1080, H = Number(S.out_height) || 1920;
+  const a = MAIN_FORMATS[f] || 16 / 9; // «как в видео»: в макете показываем обычное горизонтальное 16:9
+  return Math.round(Math.max(20, Math.min(80, (W / a) / H * 100)));
+}
 function renderPhone() {
   const ph = $("#phone");
-  const ratio = Number(S.main_ratio) || 50;
+  const ratio = mainPct();
   const filler = !!S.filler_enabled;
   const mainFirst = S.main_position !== "bottom";
   const fitCls = S.main_fit === "crop" ? "" : S.main_fit;
@@ -254,7 +265,7 @@ function renderPhone() {
   ph.innerHTML = (mainFirst ? mainZone + fillZone : fillZone + mainZone) + bns + extra;
   $("#frame-size").textContent = `${S.out_width} × ${S.out_height}`;
   $("#frame-facts").innerHTML = [
-    ["Доля экрана", filler ? `${ratio} / ${100 - ratio}` : "100% основное"],
+    ["Формат", filler ? (S.main_format && S.main_format !== "ratio" ? `${FORMAT_LABEL[S.main_format]} · ${ratio} / ${100 - ratio}` : `${ratio} / ${100 - ratio}`) : "100% основное"],
     ["Вписать", FIT[S.main_fit] || ""],
     ["Основное", filler ? (mainFirst ? "Сверху" : "Снизу") : "На весь кадр"],
     ["Баннеры", (S.banners || []).length ? `${S.banners.length} шт.` : "нет"],
@@ -330,7 +341,10 @@ const DRAWERS = {
       <span class="hint" id="filler-count"></span></div>
     <div class="field"><span class="field-label">Основное видео</span>
       <div class="seg block small"><button data-seg="main_position" data-v="top">Сверху</button><button data-seg="main_position" data-v="bottom">Снизу</button></div></div>
-    <div class="field"><span class="field-label">Доля экрана под основное</span>
+    <div class="field"><span class="field-label">Формат основного видео</span>
+      <div class="seg block small fmt-seg"><button data-seg="main_format" data-v="ratio">Доля экрана</button><button data-seg="main_format" data-v="source">Как в видео</button><button data-seg="main_format" data-v="16:9">16:9</button><button data-seg="main_format" data-v="4:3">4:3</button><button data-seg="main_format" data-v="1:1">1:1</button><button data-seg="main_format" data-v="4:5">4:5</button></div>
+      <span class="hint" id="fmt-hint"></span></div>
+    <div class="field" id="ratio-field"><span class="field-label">Доля экрана под основное</span>
       <div class="range-row"><input type="range" min="30" max="70" step="1" data-k="main_ratio" data-live aria-label="Доля экрана"><b id="ratio-v"></b></div></div>
     <div class="field"><span class="field-label">Как вписать основное видео</span>
       <div class="seg block small"><button data-seg="main_fit" data-v="crop">Обрезать</button><button data-seg="main_fit" data-v="blur">Размытый фон</button><button data-seg="main_fit" data-v="fit">Полосы</button></div></div>
@@ -434,7 +448,17 @@ function openDrawer(id) {
   renderSide();
 }
 function closeDrawer() { $("#drawer").hidden = true; openDrawerId = null; }
-function updateRatio() { const r = $("#ratio-v"); if (r) r.textContent = `${S.main_ratio} / ${100 - S.main_ratio}`; }
+function updateRatio() {
+  const r = $("#ratio-v"); if (r) r.textContent = `${S.main_ratio} / ${100 - S.main_ratio}`;
+  const f = S.main_format || "ratio";
+  const rf = $("#ratio-field"); if (rf) rf.hidden = f !== "ratio";
+  const h = $("#fmt-hint");
+  if (h) h.textContent = f === "ratio"
+    ? "Высоту задаёте сами. Если видео шире этой части, края обрежутся (или выберите «Размытый фон» / «Полосы» ниже)."
+    : f === "source"
+      ? "Высота подстраивается под каждое видео: горизонтальное 16:9 встанет целиком, без обрезки и без полос. Остальное место — сдвг-видео."
+      : `Верх всегда ${f}. Видео с другими пропорциями впишется по правилу ниже.`;
+}
 
 document.addEventListener("click", async (e) => {
   const row = e.target.closest("[data-drawer]");
@@ -1203,9 +1227,11 @@ function zSaveExport() {
 function zSize(v = $("#z-format").value) {
   if (v !== "under") return v.split("x").map(Number);
   const [W, H] = String(S.out_width && S.out_height ? `${S.out_width}x${S.out_height}` : "1080x1920").split("x").map(Number);
-  const r = Math.max(10, Math.min(90, Number(S.main_ratio) || 50));
   const ev = (x) => Math.round(x / 2) * 2;
-  return [ev(W), ev(H - ev((H * r) / 100))];
+  const f = S.main_format || "ratio";
+  const mh = f === "ratio" ? ev((H * Math.max(10, Math.min(90, Number(S.main_ratio) || 50))) / 100)
+    : ev(Math.max(H * 0.2, Math.min(H * 0.8, W / (MAIN_FORMATS[f] || 16 / 9))));
+  return [ev(W), ev(H - mh)];
 }
 function zFormatLabel() {
   const o = $('#z-format option[value="under"]');

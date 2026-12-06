@@ -104,6 +104,8 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .seg.small button { height: 30px; padding: 0 12px; }
 .seg.block { display: flex; }
 .seg.block button { flex: 1; }
+.seg.fmt-seg { flex-wrap: wrap; }
+.seg.fmt-seg button { flex: 1 0 30%; padding: 0 6px; }
 
 .mode-params { display: flex; gap: 8px; align-items: center; color: var(--text-2); font-size: 13px; flex-wrap: wrap; }
 input, select, textarea { background: var(--input); border: 1px solid var(--line-2); border-radius: 8px; outline: none; }

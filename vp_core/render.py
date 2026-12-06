@@ -183,11 +183,26 @@ def _atempo(sp: float) -> str:
     return ",".join(f"atempo={x:.4f}" for x in parts)
 
 
-def frame_layout(s: Settings, with_filler: bool):
+MAIN_FORMATS = {"16:9": 16 / 9, "4:3": 4 / 3, "1:1": 1.0, "4:5": 0.8}
+
+
+def main_height(s: Settings, W: int, H: int, src_aspect: float | None = None) -> int:
+    """Высота места под основное видео над/под сдвг-видео.
+    «Как в видео» и фиксированные форматы подбирают высоту под пропорции, чтобы края не срезались."""
+    fmt = getattr(s, "main_format", "ratio") or "ratio"
+    if fmt == "ratio":
+        return even(H * max(10, min(90, int(s.main_ratio))) / 100.0)
+    a = src_aspect if fmt == "source" else MAIN_FORMATS.get(fmt)
+    if not a or a <= 0:
+        a = 16 / 9
+    return even(max(H * 0.2, min(H * 0.8, W / a)))
+
+
+def frame_layout(s: Settings, with_filler: bool, src_aspect: float | None = None):
     """(W, H, main_top, main_h, seam, fill_h) — где в кадре основное видео."""
     W, H = even(s.out_width), even(s.out_height)
     if with_filler:
-        main_h = even(H * max(10, min(90, int(s.main_ratio))) / 100.0)
+        main_h = main_height(s, W, H, src_aspect)
         fill_h = H - main_h
         if s.main_position == "bottom":
             return W, H, fill_h, main_h, fill_h, fill_h
@@ -321,7 +336,8 @@ def _fit_chain(src: str, w: int, h: int, mode: str, fps: int, out: str) -> str:
 
 
 def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Settings,
-                    has_audio: bool, out_path: str, ass_file: str | None = None, pauses=None):
+                    has_audio: bool, out_path: str, ass_file: str | None = None, pauses=None,
+                    src_aspect: float | None = None):
     """Аргументы ffmpeg (без имени программы) для одного отрывка.
     banners — уже во времени готового ролика (см. banner_timeline), pauses — стоп-кадры основного видео."""
     W, H = even(s.out_width), even(s.out_height)
@@ -347,7 +363,7 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
         args += ["-stream_loop", "-1", "-ss", f"{foff:.3f}", "-t", L, "-i", fpath]
         fidx = idx
         idx += 1
-        _W, _H, main_top, main_h, seam, fill_h = frame_layout(s, True)
+        _W, _H, main_top, main_h, seam, fill_h = frame_layout(s, True, src_aspect)
         fl.append(_fit_chain(main_v, W, main_h, s.main_fit, fps, "mainv"))
         fl.append(
             f"[{fidx}:v]scale={W}:{fill_h}:force_original_aspect_ratio=increase,"

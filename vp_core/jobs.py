@@ -317,10 +317,11 @@ class Job:
                 if picker and not filler:
                     raise RuntimeError("Ни один файл из папки сдвг-видео не удалось прочитать")
                 out = os.path.join(self.out_dir, f"{short} - часть {i + 1:02d}.mp4")
+                aspect = info["width"] / info["height"] if info.get("width") and info.get("height") else None
                 bns, pauses, out_len = banner_timeline(banners_for_clip(cs, cl, s, i, info["duration"]), cl)
                 ass_rel = None
                 if need_ass:
-                    W, H, main_top, main_h, seam, _f = frame_layout(s, bool(filler))
+                    W, H, main_top, main_h, seam, _f = frame_layout(s, bool(filler), aspect)
                     words = shift_words(words_in(words_by.get(src, []), cs, cl), pauses)
                     text = build_ass(s, Layout(W, H, main_top, main_h, seam), words, out_len,
                                      [(ls, ls + ld) for _b, ls, ld, _o in bns], self.title, i + 1, len(segs))
@@ -328,7 +329,7 @@ class Job:
                         ass_rel = f"work/job{self.id}_{i + 1}.ass"
                         with open(os.path.join(app_dir(), ass_rel), "w", encoding="utf-8") as f:
                             f.write(text)
-                args = build_clip_args(src, cs, cl, filler, bns, s, info["has_audio"], out, ass_rel, pauses)
+                args = build_clip_args(src, cs, cl, filler, bns, s, info["has_audio"], out, ass_rel, pauses, aspect)
 
                 def clip_prog(frac, i=i):
                     self.progress = base_prog + span * (i + frac) / len(segs)
