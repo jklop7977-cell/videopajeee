@@ -241,7 +241,9 @@ class Api:
         secs = fmt_time(s.seg_seconds) if s.seg_seconds >= 60 else f"{s.seg_seconds:g} сек"
         return {"length": f"по {secs}", "parts": f"{s.parts} частей", "both": f"{s.parts} × {secs}",
                 "ranges": "свои моменты", "best": f"{s.parts} лучших по {secs}",
-                "stream": f"хайлайты стрима: {s.parts} × {secs}"}.get(s.split_mode, "")
+                "stream": f"хайлайты стрима: {s.parts} × {secs}"}.get(s.split_mode, "") + (
+            "" if s.split_mode == "ranges" or not (s.skip_start or s.skip_end) else
+            f" · обрезка −{fmt_time(s.skip_start)} с начала, −{fmt_time(s.skip_end)} с конца")
 
     # ------------------------------------------------------------ настройки
     def init(self):
@@ -387,14 +389,66 @@ class Api:
             warnings.append("Автопубликация включена, но нет включённых аккаунтов TikTok")
         return None, warnings
 
-    def _add(self, sources):
+    @staticmethod
+    def _trim(trim):
+        """{'start': '0:30', 'end': '1:00'} -> {'start': 30.0, 'end': 60.0}. Пустые поля пропускаются
+        (тогда действуют общие настройки «Пропустить в начале/в конце»)."""
+        out = {}
+        for k, name in (("start", "начала"), ("end", "конца")):
+            v = str((trim or {}).get(k, "") or "").strip()
+            if not v:
+                continue
+            try:
+                out[k] = parse_time(v)
+            except ValueError:
+                raise ValueError(f"Не понял время обрезки {name}: «{v}». Пишите так: 30, 1:30 или 1:02:03") from None
+        return out
+
+    @staticmethod
+    def _with_trim(s: Settings, t: dict) -> Settings:
+        if not t:
+            return s
+        s = copy.deepcopy(s)
+        if "start" in t:
+            s.skip_start = t["start"]
+        if "end" in t:
+            s.skip_end = t["end"]
+        return s
+
+    def _add(self, sources, trim=None):
         s = self._settings
         err, warnings = self._validate(s)
         if err:
             return {"ok": False, "error": err}
+        try:
+            t = self._trim(trim)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
         for src in sources:
-            self._manager.add(src, s)
+            self._manager.add(src, self._with_trim(s, t))
         return {"ok": True, "added": len(sources), "warnings": warnings}
+
+    def job_trim(self, job_id, trim):
+        """Нарезать это видео ещё раз с другой обрезкой начала и конца."""
+        j = self._job(job_id)
+        if not j:
+            return {"ok": False, "error": "Видео не найдено в очереди"}
+        if not j.finished:
+            return {"ok": False, "error": "Дождитесь, пока видео доделается или отмените его"}
+        try:
+            t = self._trim(trim)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        # пустое поле = общая настройка «Пропустить…», а не обрезка прошлого запуска
+        s = copy.deepcopy(j.settings)
+        s.skip_start = t.get("start", self._settings.skip_start)
+        s.skip_end = t.get("end", self._settings.skip_end)
+        if j.duration and s.skip_start + s.skip_end >= j.duration - 1:
+            return {"ok": False, "error": f"Обрезка больше самого видео (оно {fmt_time(j.duration)})"}
+        self._manager.add(j.source, s)
+        if j.state != DONE:
+            self._manager.remove(j)
+        return {"ok": True}
 
     def import_links(self):
         """Текст ссылок из .txt/.csv файла — для пакетной нарезки."""
@@ -489,7 +543,7 @@ class Api:
             pass
         return self.presets_list()
 
-    def add_sources(self, text):
+    def add_sources(self, text, trim=None):
         sources = []
         for ln in (x.strip().strip('"') for x in str(text or "").splitlines()):
             if not ln:
@@ -502,13 +556,13 @@ class Api:
                     sources.append(part)
         if not sources:
             return {"ok": False, "error": "Вставьте ссылки на YouTube, по одной на строку"}
-        return self._add(sources)
+        return self._add(sources, trim)
 
-    def pick_videos(self):
+    def pick_videos(self, trim=None):
         files = self._dialog("open", "Выберите видео", multiple=True, types=self._types("Видео", VIDEO_EXT))
         if not files:
             return {"ok": False, "error": ""}
-        return self._add(files)
+        return self._add(files, trim)
 
     def _job(self, job_id):
         return next((j for j in self._manager.jobs if j.id == int(job_id)), None)

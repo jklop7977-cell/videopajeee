@@ -57,6 +57,12 @@
       <button class="btn ghost" id="btn-files" title="Выбрать видео с компьютера">Файлы…</button>
       <button class="btn accent big" id="btn-cut">Нарезать</button>
     </div>
+    <div class="trim-row" id="trim-row">
+      <span class="trim-label">Обрезать видео:</span>
+      <label class="trim-f"><span>убрать с начала</span><input id="trim-start" class="time" placeholder="0:30" spellcheck="false" autocomplete="off"></label>
+      <label class="trim-f"><span>убрать с конца</span><input id="trim-end" class="time" placeholder="1:00" spellcheck="false" autocomplete="off"></label>
+      <span class="hint" id="trim-hint">Для видео, которые добавляете сейчас. Пусто — как в настройках «Нарезка».</span>
+    </div>
 
     <div class="mode-row">
       <div class="seg" role="radiogroup" aria-label="Как резать">

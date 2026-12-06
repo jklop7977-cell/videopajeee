@@ -47,6 +47,7 @@ const ICON = {
   film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/>',
 };
 const icon = (n, s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
 
@@ -637,6 +638,7 @@ function jobActions(j) {
   if (j.key === "failed") a.push(["error", "info", "Что пошло не так"]);
   if (j.key === "done" && j.warnings && j.warnings.length) a.push(["warnings", "info", "Предупреждения проверки"]);
   if (j.key === "failed" || j.key === "cancelled") a.push(["retry", "retry", "Повторить"]);
+  if (["done", "failed", "cancelled"].includes(j.key)) a.push(["trim", "scissors", "Обрезать начало/конец и нарезать заново"]);
   if (["queued", "download", "cut"].includes(j.key)) a.push(["cancel", "stop", "Отменить"]);
   if (["done", "failed", "cancelled"].includes(j.key)) a.push(["remove", "x", "Убрать из списка"]);
   return a.map(([act, ic, t]) => `<button class="icon-btn" data-job="${j.id}" data-act="${act}" title="${t}" aria-label="${t}">${icon(ic)}</button>`).join("");
@@ -693,6 +695,7 @@ document.addEventListener("click", async (e) => {
     const j = LAST.jobs.find((x) => x.id === Number(b.dataset.job));
     return showText("Проверка роликов", (j && j.warnings || []).join("\n") || "Всё в порядке");
   }
+  if (b.dataset.act === "trim") return trimModal(Number(b.dataset.job));
   const r = await api("job_action", Number(b.dataset.job), b.dataset.act);
   if (b.dataset.act === "error" && r) showText("Что пошло не так", r);
   if (b.dataset.act === "open" && !r) toast("Папка не найдена", true);
@@ -918,13 +921,31 @@ async function poll() {
 
 // ------------------------------------------------------------ кнопки
 function autoGrow(t) { t.style.height = "auto"; t.style.height = Math.min(160, t.scrollHeight + 2) + "px"; }
+// обрезка начала и конца для видео, которые добавляются прямо сейчас
+function trimNow() { return { start: $("#trim-start").value.trim(), end: $("#trim-end").value.trim() }; }
+function trimClear() { $("#trim-start").value = ""; $("#trim-end").value = ""; $("#trim-row").classList.remove("on"); }
+function trimModal(id) {
+  const j = LAST.jobs.find((x) => x.id === id);
+  modal("Обрезать видео и нарезать заново", `
+    <p class="note">${esc(j ? j.title : "")}${j && j.duration ? ` · длина ${esc(j.duration)}` : ""}</p>
+    <div class="grid2">
+      <div class="field"><label class="field-label" for="t-start">Убрать с начала</label><input id="t-start" class="time" style="width:100%" placeholder="0:30" spellcheck="false"></div>
+      <div class="field"><label class="field-label" for="t-end">Убрать с конца</label><input id="t-end" class="time" style="width:100%" placeholder="1:00" spellcheck="false"></div>
+    </div>
+    <p class="note">Время: 30, 1:30 или 1:02:03. Пустое поле — как в общих настройках. Видео нарежется заново в новую папку, старые ролики останутся.</p>`,
+    [{ text: "Отмена" }, { text: "Нарезать", cls: "accent", on: () => {
+      api("job_trim", id, { start: $("#t-start").value.trim(), end: $("#t-end").value.trim() }).then((r) => {
+        if (!r.ok) toast(r.error, true); else { toast("Добавлено в очередь с новой обрезкой"); poll(); }
+      });
+    } }]);
+}
 async function cut() {
   const txt = $("#urls").value;
   const r1 = await flushSave();
   if (!r1.ok) return toast(r1.error || "Проверьте настройки", true);
-  const r = await api("add_sources", txt);
+  const r = await api("add_sources", txt, trimNow());
   if (!r.ok) return toast(r.error, true);
-  $("#urls").value = ""; autoGrow($("#urls"));
+  $("#urls").value = ""; autoGrow($("#urls")); trimClear();
   toast(`Добавлено в очередь: ${r.added}` + (r.warnings && r.warnings.length ? ". " + r.warnings.join(". ") : ""), !!(r.warnings && r.warnings.length));
   poll();
 }
@@ -932,12 +953,13 @@ function wire() {
   for (const b of $$(".rail-btn")) b.addEventListener("click", () => showPage(b.dataset.page));
   $("#btn-cut").addEventListener("click", cut);
   $("#urls").addEventListener("input", (e) => autoGrow(e.target));
+  for (const id of ["trim-start", "trim-end"]) $("#" + id).addEventListener("input", () => $("#trim-row").classList.toggle("on", !!($("#trim-start").value.trim() || $("#trim-end").value.trim())));
   $("#urls").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); cut(); } });
   $("#btn-files").addEventListener("click", async () => {
     const r1 = await flushSave();
     if (!r1.ok) return toast(r1.error, true);
-    const r = await api("pick_videos");
-    if (r.ok) { toast(`Добавлено в очередь: ${r.added}`); poll(); } else if (r.error) toast(r.error, true);
+    const r = await api("pick_videos", trimNow());
+    if (r.ok) { toast(`Добавлено в очередь: ${r.added}`); trimClear(); poll(); } else if (r.error) toast(r.error, true);
   });
   $("#btn-clear").addEventListener("click", () => api("clear_finished").then(poll));
   $("#btn-list").addEventListener("click", async () => {
