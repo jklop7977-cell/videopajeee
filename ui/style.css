@@ -292,7 +292,7 @@ input.color { width: 44px !important; flex: none; height: 32px; padding: 2px; bo
 .sub-warn { padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text-2); font-size: 12.5px; line-height: 1.5; }
 
 /* ---------- генератор залипалок ---------- */
-.z-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.z-modes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .z-mode { display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); text-align: left; color: var(--text); }
 .z-mode:hover { border-color: var(--line-2); }
 .z-mode.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
