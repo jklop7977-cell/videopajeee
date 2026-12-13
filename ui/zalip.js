@@ -1081,7 +1081,7 @@ const Zalip = (() => {
         { k: "spin", label: "Вращение спирали", type: "range", min: 0.3, max: 2.5, step: 0.05, def: 1 },
         { k: "ballFrac", label: "Размер шарика (доля коридора)", type: "range", min: 0.18, max: 0.42, step: 0.01, def: 0.3 },
         { k: "gravity", label: "Гравитация", type: "range", min: 0.5, max: 4, step: 0.05, def: 1.6 },
-        { k: "power", label: "Отскок от плиток", type: "range", min: 0, max: 1, step: 0.05, def: 0.3 },
+        { k: "power", label: "Прыгучесть шарика", type: "range", min: 0.4, max: 2, step: 0.05, def: 1 },
         { k: "wall", label: "Толщина стенки", type: "range", min: 0.006, max: 0.03, step: 0.001, def: 0.012 },
         { k: "wallColor", label: "Цвет спирали", type: "color", def: "#38C6F4" },
         { k: "ballColor", label: "Цвет шарика", type: "color", def: "#FFFFFF" },
@@ -1155,6 +1155,16 @@ const Zalip = (() => {
         const rho = Math.hypot(b.x, b.y) || 1e-6, phi = Math.atan2(b.y, b.x);
         const g = spiralGap(st, rho, phi - st.rot);
         const er = [b.x / rho, b.y / rho], et = [-er[1], er[0]];
+        // после удара шарик всегда отлетает не медленнее «прыгучести» — он всё время скачет
+        // отскок в основном поперёк коридора: шарик пружинит между стенками, а не носится вдоль витка
+        const kick = (nx, ny) => {
+          const want = p.power * (0.85 + rnd() * 0.3);
+          const vn = b.vx * nx + b.vy * ny, tx = b.vx - vn * nx, ty = b.vy - vn * ny;
+          const vn2 = Math.max(vn, want), j = (rnd() - 0.5) * 0.5 * p.power;
+          b.vx = nx * vn2 + tx * 0.9 - ny * j; b.vy = ny * vn2 + ty * 0.9 + nx * j;
+          const sp = Math.hypot(b.vx, b.vy);
+          if (sp > 3.5) { b.vx *= 3.5 / sp; b.vy *= 3.5 / sp; }
+        };
         // столкновение со стенкой радиуса wr; side +1 — стенка ниже шарика, −1 — выше
         const hitWall = (wr, side, q) => {
           const cs = 1 / Math.sqrt(1 + q * q);
@@ -1165,7 +1175,7 @@ const Zalip = (() => {
           b.x += nx * pen; b.y += ny * pen;
           const rvx = b.vx + w * b.y, rvy = b.vy - w * b.x;   // скорость относительно стенки
           const vn = rvx * nx + rvy * ny;
-          if (vn < 0) { b.vx -= 1.6 * vn * nx; b.vy -= 1.6 * vn * ny; }
+          if (vn < 0) { b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; kick(nx, ny); }
           return vn < -0.4;
         };
         if (g.above - g.below < 2 * (b.r + st.half)) {
@@ -1176,7 +1186,7 @@ const Zalip = (() => {
           let loud = false;
           if (g.below >= 0) loud = hitWall(g.below, 1, st.b / g.below) || loud;
           loud = hitWall(g.above, -1, g.above >= st.rim - 1e-9 ? 0 : st.b / g.above) || loud;
-          if (loud) ev.push({ t: st.t, kind: "bounce", i: st.hits });
+          if (loud && st.t - st.lastSnd > 0.07) { st.lastSnd = st.t; ev.push({ t: st.t, kind: "bounce", i: st.hits }); }
         }
         // плитки (в системе спирали)
         const cr = Math.cos(-st.rot), sr = Math.sin(-st.rot);
@@ -1194,21 +1204,21 @@ const Zalip = (() => {
               const dx = lx - T.x, dy = ly - T.y, d = Math.hypot(dx, dy);
               if (d >= reach) continue;
               T.on = 0; st.left--; st.hits++; broke++;
-              // нормаль и точка в мировых координатах
+              // точка плитки в мировых координатах и направление от неё к шарику
               const c2 = Math.cos(st.rot), s2 = Math.sin(st.rot);
               const tx = T.x * c2 - T.y * s2, ty = T.x * s2 + T.y * c2;
               const nx = (b.x - tx) / (d || 1), ny = (b.y - ty) / (d || 1);
               if (broke === 1) {
-                // плитка хрупкая: лёгкий отскок без «подхвата» вращением, иначе плитки тащат шарик по кругу
-                const vn = b.vx * nx + b.vy * ny;
-                if (vn < 0) { b.vx -= (1 + p.power) * vn * nx * 0.5; b.vy -= (1 + p.power) * vn * ny * 0.5; }
-                b.vx *= 0.97; b.vy *= 0.97;
+                // шарик пробивает плитку насквозь, плитки его не толкают: спираль несёт их навстречу,
+                // и любой толчок от них работал бы как течение, которое уносит шарик по кругу.
+                // Поэтому шарик скачет внизу, а вращение само подаёт плитки под удар
                 if (st.t - st.lastSnd > 0.07) { st.lastSnd = st.t; ev.push({ t: st.t, kind: "bounce", i: st.hits }); }
               }
               const col = ringColor(p, T.ch / 4, st.turns, st.t);
               for (let q = 0; q < 5; q++) {
                 const a = rnd() * TAU, s = 0.15 + rnd() * 0.5;
-                st.parts.push({ x: tx, y: ty, vx: -w * ty + Math.cos(a) * s, vy: w * tx + Math.sin(a) * s - 0.2,
+                // осколки разлетаются от шарика
+                st.parts.push({ x: tx, y: ty, vx: -nx * 0.7 + Math.cos(a) * s, vy: -ny * 0.7 + Math.sin(a) * s - 0.2,
                   life: 1, ttl: 0.6 + rnd() * 0.8, s: st.c * (0.2 + rnd() * 0.25), c: col });
               }
               if (broke >= 3) break;
