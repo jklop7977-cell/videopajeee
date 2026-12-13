@@ -24,6 +24,14 @@ _YT_ID = re.compile(r"(?:v=|youtu\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})"
 
 QUEUED, RUNNING, DONE, FAILED, CANCELLED = "В очереди", "В работе", "Готово", "Ошибка", "Отменено"
 
+# насколько ярким должен быть момент (строгость 1–3): по чату и по звуку
+CHAT_MIN = {1: 1.8, 2: 2.5, 3: 3.5}
+AUDIO_MIN = {1: 0.35, 2: 0.7, 3: 1.1}
+
+
+class NoMoments(Exception):
+    """В записи нет достаточно ярких моментов — это не ошибка, просто нечего резать."""
+
 
 def safe_name(name: str, limit: int = 60) -> str:
     name = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", name)
@@ -60,7 +68,7 @@ def _merge(ranges, pad=0.5):
 
 
 class Job:
-    def __init__(self, source: str, settings: Settings):
+    def __init__(self, source: str, settings: Settings, title: str = ""):
         self.id = next(_ids)
         self.source = source.strip()
         self.is_url = self.source.lower().startswith(("http://", "https://", "www.", "youtu"))
@@ -69,7 +77,8 @@ class Job:
         self.duration = 0.0
         self.phase = ""  # download | probe | speech | cut
         self.settings = copy.deepcopy(settings)
-        self.title = self.source if self.is_url else os.path.basename(self.source)
+        self.fixed_title = title.strip()
+        self.title = self.fixed_title or (self.source if self.is_url else os.path.basename(self.source))
         self.state = QUEUED
         self.detail = ""
         self.progress = 0.0
@@ -99,9 +108,11 @@ class Job:
         url = None
         if local:
             path = self.source
-            self.title = os.path.splitext(os.path.basename(path))[0]
+            self.title = self.fixed_title or os.path.splitext(os.path.basename(path))[0]
             dur = probe(path)["duration"]
             info = {}
+            if not self.thumb:
+                self.thumb = make_thumb(path, min(dur / 2, 5))
         else:
             url = self.source if "://" in self.source else "https://" + self.source
             self.detail = "Открываю стрим…"
@@ -145,7 +156,8 @@ class Job:
 
         # 2) моменты
         if messages and st.enough_chat(messages, dur):
-            moments = st.pick_from_chat(messages, dur, n, L, delay=float(s.stream_chat_delay), start=start, end=end)
+            moments = st.pick_from_chat(messages, dur, n, L, delay=float(s.stream_chat_delay), start=start, end=end,
+                                        min_score=CHAT_MIN.get(int(s.stream_strict), 0.0))
             how = chat_from
         else:
             self.detail = "Качаю звук стрима…"
@@ -159,9 +171,12 @@ class Job:
                 temp.append(apath)
             self.detail = "Ищу самые громкие моменты…"
             loud = loudness_per_second(apath, None, dur, self.cancel_event)
-            moments = [(a, b, "звук: громко и резко") for a, b in pick_best(loud, n, L, start=start, end=end)]
+            moments = [(a, b, "звук: громко и резко") for a, b in
+                       pick_best(loud, n, L, start=start, end=end, min_z=AUDIO_MIN.get(int(s.stream_strict)))]
             how = "звук"
         if not moments:
+            if s.stream_strict:
+                raise NoMoments()
             raise RuntimeError("Не нашлось подходящих моментов")
         for i, (a, ln, why) in enumerate(moments, 1):
             log(f"[{self.id}] Момент {i}: {fmt_time(a)}–{fmt_time(a + ln)} ({why})")
@@ -225,7 +240,7 @@ class Job:
                     base_prog = 0.3
                 else:
                     path = self.source
-                    self.title = os.path.splitext(os.path.basename(path))[0]
+                    self.title = self.fixed_title or os.path.splitext(os.path.basename(path))[0]
                     base_prog = 0.0
 
                 # 2. анализ
@@ -359,6 +374,11 @@ class Job:
             self.state = DONE
             self.detail = f"{self.clips_total} отрывков" + (f" · предупреждений: {len(self.warnings)}" if self.warnings else "")
             log(f"[{self.id}] Готово: {self.out_dir}")
+        except NoMoments:
+            self.progress = 1.0
+            self.state = DONE
+            self.detail = "Ярких моментов не нашлось — роликов нет"
+            log(f"[{self.id}] {self.title}: ярких моментов не нашлось")
         except Cancelled:
             self.state = CANCELLED
             self.detail = ""
@@ -393,8 +413,8 @@ class JobManager:
         self._lock = threading.RLock()
         self._log = log
 
-    def add(self, source: str, settings: Settings) -> Job:
-        job = Job(source, settings)
+    def add(self, source: str, settings: Settings, title: str = "") -> Job:
+        job = Job(source, settings, title)
         with self._lock:
             self.jobs.append(job)
         self.pump()
@@ -444,7 +464,7 @@ class JobManager:
         with self._lock:
             if job.state not in (FAILED, CANCELLED) or job not in self.jobs:
                 return job
-            new = Job(job.source, job.settings)
+            new = Job(job.source, job.settings, job.fixed_title)
             self.jobs[self.jobs.index(job)] = new
         self.pump()
         return new

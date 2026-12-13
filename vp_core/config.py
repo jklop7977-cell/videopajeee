@@ -163,6 +163,21 @@ class Settings:
     stream_source: str = "auto"       # auto — чат, если есть, иначе звук | chat | audio
     stream_chat_delay: float = 5.0    # чат реагирует на момент с задержкой, сек
     stream_chat_file: str = ""        # свой файл чата (TwitchDownloader JSON, live_chat.json, текст)
+    stream_strict: int = 0            # 0 — всегда брать N лучших моментов; 1–3 — только если момент правда яркий
+
+    # --- слежка за стримерами (страница «Стримеры») ---
+    mon_on: bool = False              # слежка включена (запускается сама при старте программы)
+    mon_rights: bool = False          # подтверждение: стримеры разрешили нарезку
+    mon_mode: str = "clips"           # clips — нарезать моменты | save — просто сохранять записи
+    mon_chunk_min: float = 10.0       # запись режется на куски по N минут, каждый кусок разбирается сразу
+    mon_parts: int = 2                # до N моментов из каждого куска
+    mon_seconds: float = 30.0         # длина ролика-момента, сек
+    mon_strict: int = 2               # 1 — мягко, 2 — средне, 3 — только самое яркое
+    mon_max_rec: int = 5              # одновременно записывать не больше N стримов
+    mon_height: int = 720             # качество записи
+    mon_poll: int = 60                # проверять, кто в эфире, раз в N секунд
+    mon_keep: bool = False            # оставлять записи после нарезки
+    mon_upload: bool = False          # выкладывать моменты автоматически (TikTok/YouTube)
 
     # --- генератор залипалок (режим, параметры, настройки выгрузки) ---
     zalip: dict = field(default_factory=dict)

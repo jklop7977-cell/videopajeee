@@ -48,6 +48,13 @@ const ICON = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/>',
+  play: '<path d="M7 5l12 7-12 7z"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  link: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.4-9-7.4z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/><circle cx="17" cy="11" r="1"/>',
 };
 const icon = (n, s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
 
@@ -76,6 +83,7 @@ function toast(msg, bad = false) {
 }
 let modalClose = null;
 function modal(title, bodyHtml, buttons) {
+  $(".modal").classList.remove("wide");
   $("#modal-title").textContent = title;
   $("#modal-body").innerHTML = bodyHtml;
   const foot = $("#modal-foot");
@@ -115,7 +123,9 @@ function flushSave() {
   return savePromise;
 }
 function setVal(k, v, rerender = true) {
+  if (["mon_strict", "mon_height"].includes(k)) v = Number(v);
   S[k] = v;
+  if (k === "mon_mode") { renderMonHints(); if (LAST.monitor) { $("#mon-list")._key = null; renderMonitor(LAST.monitor); } }
   scheduleSave();
   if (k === "main_format") updateRatio();
   if (rerender) { renderSegs(); renderModeParams(); renderSide(); renderSchedule(); }
@@ -658,11 +668,11 @@ document.addEventListener("click", async (e) => {
 const jobEls = new Map();
 function jobActions(j) {
   const a = [];
-  if (j.key === "done") a.push(["open", "folder", "Открыть папку"]);
+  if (j.key === "done" && j.outDir) a.push(["open", "folder", "Открыть папку"]);
   if (j.key === "failed") a.push(["error", "info", "Что пошло не так"]);
   if (j.key === "done" && j.warnings && j.warnings.length) a.push(["warnings", "info", "Предупреждения проверки"]);
   if (j.key === "failed" || j.key === "cancelled") a.push(["retry", "retry", "Повторить"]);
-  if (["done", "failed", "cancelled"].includes(j.key)) a.push(["trim", "scissors", "Обрезать начало/конец и нарезать заново"]);
+  if (["done", "failed", "cancelled"].includes(j.key) && !j.stream) a.push(["trim", "scissors", "Обрезать начало/конец и нарезать заново"]);
   if (["queued", "download", "cut"].includes(j.key)) a.push(["cancel", "stop", "Отменить"]);
   if (["done", "failed", "cancelled"].includes(j.key)) a.push(["remove", "x", "Убрать из списка"]);
   return a.map(([act, ic, t]) => `<button class="icon-btn" data-job="${j.id}" data-act="${act}" title="${t}" aria-label="${t}">${icon(ic)}</button>`).join("");
@@ -920,6 +930,7 @@ function showPage(p) {
   for (const s of $$(".page")) s.hidden = s.id !== "page-" + p;
   if (p === "publish") { renderAccounts(); renderCaptionExample(); renderSchedule(); }
   if (p === "stats") renderStatsAccounts();
+  if (p === "streamers") renderMonitor(LAST.monitor);
   if (p === "zalip") { const first = !ZP.inited; zInit(); if (!first) zCanvasSize(); zCount(); }
 }
 let polling = false;
@@ -931,6 +942,7 @@ async function poll() {
     LAST = st;
     renderJobs(st.jobs);
     renderUploads(st.uploads);
+    renderMonitor(st.monitor);
     if (JSON.stringify(st.accounts) !== JSON.stringify(ACCOUNTS)) { ACCOUNTS = st.accounts; renderAccounts(); renderSide(); }
     if (st.log.length) {
       const log = $("#log");
@@ -942,6 +954,164 @@ async function poll() {
   } catch (e) { /* окно закрывается или мост ещё не готов */ }
   polling = false;
 }
+
+// ------------------------------------------------------------ стримеры
+const MON_STATUS = {
+  recording: ["Запись", "rec"], live: ["В эфире", "live"], waiting: ["Ждёт места", "wait"],
+  offline: ["Оффлайн", "off"], checking: ["Проверяю…", "chk"], error: ["Ошибка", "err"],
+};
+let MON_F = "all";
+const monEls = new Map();
+function initials(n) { return String(n || "?").replace(/^https?:\/\//, "").replace(/[^A-Za-zА-Яа-я0-9]/g, "").slice(0, 2).toUpperCase() || "?"; }
+function fmtNum(n) { n = Number(n) || 0; return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(".", ",") + "K" : String(n); }
+function monCard(st) {
+  const [label, cls] = MON_STATUS[st.status] || ["—", "off"];
+  const avatar = st.avatar ? `<img src="${esc(st.avatar)}" alt="" loading="lazy">` : `<span>${esc(initials(st.name))}</span>`;
+  const line2 = st.title ? esc(st.title) : (st.error ? `<span class="err-t">${esc(st.error)}</span>` : (st.status === "offline" ? "Не в эфире" : ""));
+  const facts = [];
+  if (st.game) facts.push(`<span>${icon("play", 12)}${esc(st.game)}</span>`);
+  if (st.viewers) facts.push(`<span>${icon("eye", 12)}${fmtNum(st.viewers)}</span>`);
+  if (st.liveFor) facts.push(`<span>${icon("clock", 12)}в эфире ${esc(st.liveFor)}</span>`);
+  if (st.status === "recording") facts.push(`<span class="rec-t">● ${esc(st.recFor)} · ${st.recMb} МБ</span>`);
+  if (st.status === "recording" && st.kind === "twitch") facts.push(`<span>${icon("chat", 12)}${st.chat}/мин</span>`);
+  const done = S.mon_mode === "save" ? (st.saved ? `<b>${st.saved}</b> кусков записи` : "") : (st.clips ? `<b>${st.clips}</b> моментов` : (st.chunks ? `${st.chunks} разобрано` : ""));
+  return `<div class="mon-card s-${cls}${st.enabled ? "" : " disabled"}" data-sid="${st.id}">
+    <div class="mon-ava ${cls}">${avatar}</div>
+    <div class="mon-body">
+      <div class="mon-top"><b class="mon-name">${esc(st.name)}</b><span class="mon-pill ${cls}">${cls === "rec" || cls === "live" ? '<i class="live-dot"></i>' : ""}${label}</span>
+        ${st.kind !== "twitch" ? '<span class="mon-src">ссылка</span>' : ""}</div>
+      <div class="mon-title" title="${esc(st.title || st.error || "")}">${line2}</div>
+      <div class="mon-facts">${facts.join("")}</div>
+    </div>
+    <div class="mon-done">${done}</div>
+    <div class="mon-act">
+      <input type="checkbox" class="switch" data-mact="enable" ${st.enabled ? "checked" : ""} title="${st.enabled ? "Следить" : "Не следить"}" aria-label="Следить за ${esc(st.name)}">
+      <button class="icon-btn" data-mact="web" title="Открыть канал" aria-label="Открыть канал">${icon("link")}</button>
+      <button class="icon-btn" data-mact="open" title="Папка с моментами" aria-label="Папка с моментами">${icon("folder")}</button>
+      <button class="icon-btn" data-mact="up" title="Выше в очереди записи" aria-label="Выше">${icon("up")}</button>
+      <button class="icon-btn" data-mact="del" title="Убрать" aria-label="Убрать">${icon("x")}</button>
+    </div>
+  </div>`;
+}
+function renderMonitor(m) {
+  if (!m) return;
+  const bl = $("#badge-live");
+  bl.hidden = !m.running || !m.recording; bl.textContent = m.recording;
+  if ($("#page-streamers").hidden) return;
+  const go = $("#mon-go");
+  go.classList.toggle("running", m.running);
+  go.classList.toggle("accent", !m.running);
+  go.classList.toggle("ghost", m.running);
+  go.lastElementChild.textContent = m.running ? "Остановить слежку" : "Начать слежку";
+  const parts = [`${m.streamers.length} в списке`, `${m.live} в эфире`];
+  if (m.running) parts.push(`${m.recording} пишется`, S.mon_mode === "save" ? "" : `${m.clips} моментов`);
+  if (m.pending) parts.push(`${m.pending} в разборе`);
+  $("#mon-stats").textContent = parts.filter(Boolean).join(" · ");
+  $("#mon-count").textContent = m.streamers.length ? `· ${m.streamers.length}` : "";
+  const er = $("#mon-error");
+  er.hidden = !m.error; er.textContent = m.error || "";
+  $("#mon-empty").hidden = m.streamers.length > 0;
+  const order = { recording: 0, live: 1, waiting: 2, checking: 3, error: 4, offline: 5 };
+  const rows = m.streamers.map((s, i) => ({ ...s, i }))
+    .filter((s) => MON_F === "all" || (MON_F === "live" ? ["recording", "live", "waiting"].includes(s.status) : !["recording", "live", "waiting"].includes(s.status)))
+    .sort((a, b) => (order[a.status] - order[b.status]) || (a.i - b.i));
+  const list = $("#mon-list");
+  if (list._key === null) { list.innerHTML = ""; monEls.clear(); list._key = ""; }
+  const seen = new Set();
+  const tmp = document.createElement("div");
+  rows.forEach((st, idx) => {
+    seen.add(st.id);
+    tmp.innerHTML = monCard(st);
+    const fresh = tmp.firstElementChild;
+    let el = monEls.get(st.id);
+    if (!el) { el = fresh; monEls.set(st.id, el); list.appendChild(el); }
+    else {
+      if (el.className !== fresh.className) el.className = fresh.className;
+      // части карточки меняем, только если они правда изменились; кнопки (.mon-act) — почти никогда
+      for (const sel of [".mon-ava", ".mon-top", ".mon-title", ".mon-facts", ".mon-done", ".mon-act"]) {
+        const a = $(sel, el), b = $(sel, fresh);
+        if (a.innerHTML !== b.innerHTML && !(sel === ".mon-act" && a.contains(document.activeElement) && a.matches(":hover"))) {
+          if (sel === ".mon-ava" && a.className !== b.className) a.className = b.className;
+          a.innerHTML = b.innerHTML;
+        } else if (sel === ".mon-ava" && a.className !== b.className) a.className = b.className;
+      }
+    }
+    if (list.children[idx] !== el) list.insertBefore(el, list.children[idx] || null);
+  });
+  for (const [id, el] of monEls) if (!seen.has(id)) { el.remove(); monEls.delete(id); }
+  let note = $(".empty.small", list);
+  if (!rows.length && m.streamers.length) {
+    if (!note) list.insertAdjacentHTML("beforeend", `<div class="empty small">Под фильтр никто не попал.</div>`);
+  } else if (note) note.remove();
+  $("#mon-note").innerHTML = m.running
+    ? `<span class="live-dot"></span> Слежка идёт. Следующая проверка через ${m.nextPoll} с. Моменты появятся в очереди на странице «Нарезка».`
+    : "Ролики оформляются по настройкам справа: сдвг-видео, формат, баннеры, субтитры.";
+}
+function renderMonHints() {
+  const save = S.mon_mode === "save";
+  for (const el of $$(".mon-clip-opts")) el.hidden = save;
+  $("#mon-mode-hint").textContent = save
+    ? "Эфир пишется кусками в папку «_записи стримов». Ничего не режется и не выкладывается."
+    : "Эфир пишется кусками. Каждый кусок сразу разбирается: по всплескам смеха в чате и громким реакциям находятся смешные моменты, из них делаются ролики со сдвг-видео и баннерами.";
+}
+async function monAdd() {
+  const inp = $("#mon-input");
+  if (!inp.value.trim()) return inp.focus();
+  const r = await api("mon_add", inp.value);
+  if (!r.ok) return toast(r.error, true);
+  inp.value = "";
+  toast(`Добавлено: ${r.added}` + (r.bad && r.bad.length ? `. Не понял: ${r.bad.join(", ")}` : ""), !!(r.bad && r.bad.length));
+  poll();
+}
+document.addEventListener("click", async (e) => {
+  const f = e.target.closest("[data-monf]");
+  if (f) { MON_F = f.dataset.monf; for (const b of $$("[data-monf]")) b.classList.toggle("on", b === f); $("#mon-list")._key = null; return renderMonitor(LAST.monitor); }
+  const a = e.target.closest("[data-mact]");
+  if (!a || a.dataset.mact === "enable") return;
+  const id = Number(a.closest("[data-sid]").dataset.sid);
+  const st = (LAST.monitor.streamers || []).find((x) => x.id === id) || {};
+  if (a.dataset.mact === "del") {
+    return modal("Убрать стримера?", `<p class="note">${esc(st.name)} пропадёт из списка${st.status === "recording" ? ", запись остановится, уже записанное разберётся" : ""}. Готовые моменты останутся в папке.</p>`,
+      [{ text: "Отмена" }, { text: "Убрать", cls: "accent", on: () => api("mon_remove", id).then(poll) }]);
+  }
+  if (a.dataset.mact === "up") { await api("mon_move", id, -1); return poll(); }
+  if (a.dataset.mact === "open") { if (!(await api("mon_open", id))) toast("Моментов пока нет", true); return; }
+  if (a.dataset.mact === "web") return api("open_url", st.url);
+});
+document.addEventListener("change", (e) => {
+  const a = e.target.closest('[data-mact="enable"]');
+  if (a) api("mon_enable", Number(a.closest("[data-sid]").dataset.sid), a.checked).then(poll);
+});
+
+// ------------------------------------------------------------ оформление
+const THEMES = [
+  { id: "dark", name: "Студия", desc: "Графит и оранжевый, как раньше", c: ["#0D0E10", "#121316", "#18191D", "#FF8A3D", "#2E3038"] },
+  { id: "neon", name: "Неон", desc: "Фиолетовый неон со свечением", c: ["#06030D", "#0A0613", "#130C22", "linear-gradient(135deg,#A64DFF,#FF4FC3)", "#36255C"] },
+  { id: "mint", name: "Мята", desc: "Спокойный тёмно-бирюзовый", c: ["#091010", "#0D1514", "#13201E", "#3DDC97", "#2A403C"] },
+];
+function applyTheme(t) {
+  if (!THEMES.some((x) => x.id === t)) t = "dark";
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("slop-theme", t); } catch (e) { /* нет хранилища */ }
+}
+function themeModal() {
+  const card = (t) => `<button class="theme-card${S.theme === t.id ? " on" : ""}" data-theme-pick="${t.id}">
+      <div class="tprev" style="background:${t.c[1]}"><i style="background:${t.c[0]}"></i>
+        <div class="c"><u style="background:${t.c[4]};width:80%"></u><u style="background:${t.c[4]};width:55%"></u><em style="background:${t.c[3]}"></em></div>
+        <i style="background:${t.c[2]};border-left:1px solid ${t.c[4]}"></i></div>
+      <b>${t.name}</b><span>${t.desc}</span></button>`;
+  modal("Оформление", `<div class="theme-grid">${THEMES.map(card).join("")}</div><p class="note">Меняется только вид программы, ролики не меняются.</p>`, [{ text: "Готово", cls: "accent" }]);
+  $(".modal").classList.add("wide");
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-theme-pick]");
+  if (!b) return;
+  S.theme = b.dataset.themePick;
+  applyTheme(S.theme);
+  for (const x of $$("[data-theme-pick]")) x.classList.toggle("on", x === b);
+  flushSave();
+});
+try { applyTheme(localStorage.getItem("slop-theme") || "dark"); } catch (e) { /* нет хранилища */ }
 
 // ------------------------------------------------------------ кнопки
 function autoGrow(t) { t.style.height = "auto"; t.style.height = Math.min(160, t.scrollHeight + 2) + "px"; }
@@ -1042,6 +1212,19 @@ function wire() {
   });
   $("#btn-clear-up").addEventListener("click", () => api("clear_finished").then(poll));
   $("#drawer-back").addEventListener("click", closeDrawer);
+  $("#btn-theme").addEventListener("click", themeModal);
+  $("#mon-add").addEventListener("click", monAdd);
+  $("#mon-input").addEventListener("keydown", (e) => { if (e.key === "Enter") monAdd(); });
+  $("#mon-check").addEventListener("click", () => { api("mon_check"); toast("Проверяю, кто в эфире…"); setTimeout(poll, 1500); });
+  $("#mon-folder").addEventListener("click", () => api("mon_open"));
+  $("#mon-go").addEventListener("click", async () => {
+    await flushSave();
+    const running = LAST.monitor && LAST.monitor.running;
+    const r = await api(running ? "mon_stop" : "mon_start");
+    if (!r.ok) return toast(r.error, true);
+    toast(running ? "Слежка остановлена" : "Слежка запущена — проверяю, кто в эфире");
+    setTimeout(poll, 600);
+  });
   $("#btn-keys").addEventListener("click", () => keysModal(false));
   $("#btn-connect").addEventListener("click", () => connect("tiktok"));
   $("#btn-connect-yt").addEventListener("click", () => connect("youtube"));
@@ -1122,7 +1305,7 @@ function renderPresets(selected = "") {
 }
 async function applyLoaded(r) {
   S = r.settings; FILLERS = r.fillers;
-  fillForm(); renderSegs(); renderModeParams(); renderSide();
+  fillForm(); renderSegs(); renderModeParams(); renderSide(); renderMonHints();
   $("#preview-line").textContent = r.preview || "";
   if (openDrawerId) openDrawer(openDrawerId);
 }
@@ -1313,6 +1496,7 @@ async function boot() {
   wire();
   const init = await api("init");
   S = init.settings;
+  applyTheme(S.theme);
   FILLERS = init.fillers;
   REDIRECT = init.redirect;
   FONTS = init.fonts || [];
@@ -1325,6 +1509,7 @@ async function boot() {
   fillForm();
   renderSegs();
   renderModeParams();
+  renderMonHints();
   $("#preview-line").textContent = init.preview;
   renderSide();
   await poll();

@@ -36,7 +36,7 @@ def loudness_per_second(path: str, on_progress=None, total=0.0, cancel_event=Non
     return [statistics.fmean(buckets[i]) if i in buckets else -70.0 for i in range(n)]
 
 
-def pick_best(loud, count: int, length: float, start=0.0, end=None, min_gap=3.0):
+def pick_best(loud, count: int, length: float, start=0.0, end=None, min_gap=3.0, min_z=None):
     """N непересекающихся окон по length секунд с самой «живой» громкостью. Возвращает [(начало, длина)] по времени."""
     if not loud:
         return []
@@ -61,7 +61,7 @@ def pick_best(loud, count: int, length: float, start=0.0, end=None, min_gap=3.0)
     windows = sorted(((pref[i + L] - pref[i], i) for i in range(0, len(vals) - L + 1)), reverse=True)
     chosen = []
     for sc, i in windows:
-        if len(chosen) >= count:
+        if len(chosen) >= count or (min_z is not None and sc / L < min_z):
             break
         if all(i + L + min_gap <= c or c + L + min_gap <= i for _s, c in chosen):
             chosen.append((sc, i))

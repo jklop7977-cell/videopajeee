@@ -137,6 +137,17 @@ const Zalip = (() => {
     for (const q of parts) { q.vy += g * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt / q.ttl; }
     for (let i = parts.length - 1; i >= 0; i--) if (parts[i].life <= 0 || parts[i].y > 2.5) parts.splice(i, 1);
   }
+  // текст в точке мира (x, y), размер в пикселях экрана
+  function screenText(ctx, txt, x, y, px, color, W, H, s) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = `700 ${Math.max(10, Math.round(px))}px Inter, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = color;
+    ctx.fillText(txt, W / 2 + x * s, H / 2 + y * s);
+    ctx.restore();
+  }
   function bigText(ctx, txt, color) {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -663,6 +674,387 @@ const Zalip = (() => {
         if (st.escaped) bigText(ctx, "ВЫБРАЛСЯ!", st.ball.color);
       },
     },
+
+    // --------------------------------------------- 6. многоугольники
+    polygon: {
+      name: "Многоугольники",
+      desc: "Шарик выбирается из вращающегося многоугольника через проход. Каждый раунд — на сторону больше",
+      params: [
+        { k: "sides", label: "Сторон в начале", type: "range", min: 3, max: 8, step: 1, def: 3 },
+        { k: "maxSides", label: "Сторон в конце", type: "range", min: 4, max: 12, step: 1, def: 9 },
+        { k: "size", label: "Размер фигуры", type: "range", min: 0.5, max: 0.98, step: 0.01, def: 0.9 },
+        { k: "gapFrac", label: "Проход, доля стороны", type: "range", min: 0.15, max: 0.9, step: 0.01, def: 0.42 },
+        { k: "spin", label: "Вращение", type: "range", min: 0, max: 3, step: 0.05, def: 0.85 },
+        { k: "spinUp", label: "Ускорение вращения за раунд", type: "range", min: 0, max: 0.6, step: 0.01, def: 0.12 },
+        { k: "ballR", label: "Размер шарика", type: "range", min: 0.02, max: 0.09, step: 0.002, def: 0.045 },
+        { k: "gravity", label: "Гравитация", type: "range", min: 0, max: 4, step: 0.05, def: 1.5 },
+        { k: "glow", label: "Свечение фигуры", type: "range", min: 0, max: 40, step: 1, def: 18 },
+        ...PALETTE,
+      ],
+      create(p, rnd, prev) {
+        const lo = Math.round(p.sides), hi = Math.max(lo, Math.round(p.maxSides));
+        let n = prev && prev.n ? prev.n + 1 : lo;
+        if (n > hi) n = lo;
+        const a = rnd() * TAU;
+        const b = makeBall(0, 0, Math.cos(a) * 0.9, Math.sin(a) * 0.9 - 0.3, p.ballR, p.ballColor);
+        return { n, lvl: n - lo, lvls: hi - lo + 1, ball: b, t: 0, th0: rnd() * TAU, parts: [], extra: 0, out: 0, hits: 0 };
+      },
+      step(st, p, dt, ev, rnd) {
+        st.t += dt;
+        const b = st.ball, n = st.n, R = p.size;
+        const w = (p.spin + p.spinUp * st.lvl) * (st.lvl % 2 ? -1 : 1);
+        if (st.out) {
+          st.out += dt;
+          stepBall(b, p.gravity, dt);
+          stepParticles(st.parts, p.gravity * 0.5, dt);
+          if (st.out > 1.3) st.done = true;
+          return;
+        }
+        stepBall(b, p.gravity, dt);
+        // если долго не выходит — проход потихоньку растёт (чтобы раунд не залипал)
+        if (st.t > 6) st.extra = Math.min(0.55, st.extra + dt * 0.07);
+        const th = st.th0 + w * st.t;
+        const apo = R * Math.cos(Math.PI / n);
+        const side = 2 * R * Math.sin(Math.PI / n);
+        const gapHalf = (Math.min(0.95, p.gapFrac + st.extra) * side) / 2;
+        for (let k = 0; k < n; k++) {
+          const phi = th + ((2 * k + 1) * Math.PI) / n;   // направление нормали стороны k
+          const nx = Math.cos(phi), ny = Math.sin(phi);
+          const dist = b.x * nx + b.y * ny;
+          if (dist + b.r < apo) continue;
+          const s = -b.x * ny + b.y * nx;                  // координата вдоль стороны
+          if (Math.abs(s) > side / 2 + b.r) continue;
+          if (k === 0 && Math.abs(s) < gapHalf - b.r * 0.9) continue;  // проход
+          if (dist - b.r > apo) continue;
+          // скорость стенки в точке удара (фигура вращается)
+          const px = nx * apo, py = ny * apo;
+          const wx = -w * py, wy = w * px;
+          let rx = b.vx - wx, ry = b.vy - wy;
+          const vn = rx * nx + ry * ny;
+          if (vn > 0) {
+            rx -= 2 * vn * nx; ry -= 2 * vn * ny;
+            b.vx = rx + wx; b.vy = ry + wy;
+            const sp = Math.hypot(b.vx, b.vy), want = clamp(sp, 1.05, 3.2);
+            b.vx *= want / (sp || 1); b.vy *= want / (sp || 1);
+            st.hits++;
+            ev.push({ t: st.t, kind: "bounce", i: st.hits + st.lvl * 3 });
+          }
+          b.x -= nx * (dist + b.r - apo + 1e-4);
+          b.y -= ny * (dist + b.r - apo + 1e-4);
+        }
+        if (Math.hypot(b.x, b.y) > R + b.r * 2.5) {
+          st.out = 1e-6;
+          ev.push({ t: st.t, kind: "break", i: st.lvl * 2 });
+          const col = ringColor(p, st.lvl, st.lvls, st.t);
+          for (let q = 0; q < 70; q++) {
+            const a = rnd() * TAU, sp = 0.2 + rnd() * 1.1;
+            st.parts.push({ x: b.x, y: b.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 0.3, life: 1, ttl: 0.7 + rnd() * 0.7, s: 0.016, c: rnd() < 0.5 ? col : b.color });
+          }
+        }
+      },
+      draw(ctx, st, p, W, H) {
+        const s = frame(ctx, W, H, p.bg);
+        const n = st.n, R = p.size;
+        const w = (p.spin + p.spinUp * st.lvl) * (st.lvl % 2 ? -1 : 1);
+        const th = st.th0 + w * st.t;
+        const side = 2 * R * Math.sin(Math.PI / n);
+        const gapHalf = (Math.min(0.95, p.gapFrac + st.extra) * side) / 2;
+        const col = ringColor(p, st.lvl, st.lvls, st.t);
+        // номер фигуры в центре
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = 0.13;
+        ctx.fillStyle = col;
+        ctx.font = `800 ${Math.round(Math.min(W, H) * 0.32)}px "Montserrat ExtraBold", Inter, sans-serif`;
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(String(n), W / 2, H / 2);
+        ctx.restore();
+        // фигура: вершины, сторона 0 с проходом
+        const V = [];
+        for (let k = 0; k <= n; k++) { const a = th + (2 * k * Math.PI) / n; V.push([Math.cos(a) * R, Math.sin(a) * R]); }
+        ctx.save();
+        ctx.lineWidth = 0.028;
+        ctx.lineJoin = "round"; ctx.lineCap = "round";
+        ctx.strokeStyle = col;
+        ctx.shadowColor = col; ctx.shadowBlur = p.glow * (s / 250);
+        ctx.globalAlpha = st.out ? clamp(1 - st.out / 1.2, 0, 1) : 1;
+        const [ax, ay] = V[0], [bx, by] = V[1];
+        const L = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / L, uy = (by - ay) / L;
+        const mx = (ax + bx) / 2, my = (ay + by) / 2;
+        ctx.beginPath();
+        ctx.moveTo(mx + ux * gapHalf, my + uy * gapHalf);
+        for (let k = 1; k <= n; k++) ctx.lineTo(V[k % n][0], V[k % n][1]);
+        ctx.lineTo(mx - ux * gapHalf, my - uy * gapHalf);
+        ctx.stroke();
+        ctx.restore();
+        drawParticles(ctx, st.parts);
+        pushTrail(st.ball, p.trail);
+        if (!st.out || st.out < 0.25) drawBall(ctx, st.ball, s);
+        if (st.out) bigText(ctx, st.n >= Math.round(p.maxSides) ? "ВСЕ ФИГУРЫ!" : `${st.n} → ${st.n + 1}`, "#FFFFFF");
+      },
+    },
+
+    // --------------------------------------------- 7. плинко
+    plinko: {
+      name: "Плинко",
+      desc: "Шарики сыплются сквозь гвоздики и раскладываются по корзинам. В конце — какая корзина победила",
+      params: [
+        { k: "balls", label: "Шариков за раунд", type: "range", min: 10, max: 120, step: 1, def: 60 },
+        { k: "rows", label: "Рядов гвоздиков", type: "range", min: 5, max: 14, step: 1, def: 10 },
+        { k: "every", label: "Шарик каждые, сек", type: "range", min: 0.05, max: 1, step: 0.01, def: 0.22 },
+        { k: "ballR", label: "Размер шарика", type: "range", min: 0.015, max: 0.04, step: 0.001, def: 0.026 },
+        { k: "bounce", label: "Упругость", type: "range", min: 0.2, max: 0.9, step: 0.01, def: 0.5 },
+        { k: "gravity", label: "Гравитация", type: "range", min: 0.5, max: 4, step: 0.05, def: 2.2 },
+        { k: "rainbowBalls", label: "Разноцветные шарики", type: "bool", def: true },
+        { k: "pegColor", label: "Цвет гвоздиков", type: "color", def: "#FFFFFF" },
+        ...PALETTE,
+      ],
+      create(p, rnd) {
+        const rows = Math.round(p.rows);
+        const W = 0.9, top = -0.78, bins = rows + 1;
+        const dx = (2 * W) / (rows + 2);
+        const binTop = 0.55, bottom = 0.98;
+        const dy = (binTop - 0.16 - (top + 0.16)) / Math.max(1, rows - 1);
+        const pegs = [];
+        for (let j = 0; j < rows; j++) {
+          const cnt = j + 3;
+          for (let k = 0; k < cnt; k++) pegs.push({ x: (k - (cnt - 1) / 2) * dx, y: top + 0.16 + j * dy, row: j, hit: 0 });
+        }
+        const bw = (2 * W) / bins;
+        return { pegs, balls: [], bins: new Array(bins).fill(0), bw, W, top, binTop, bottom, t: 0, spawned: 0, next: 0, hue: rnd() * 360, end: 0, settle: 0 };
+      },
+      step(st, p, dt, ev, rnd) {
+        st.t += dt;
+        if (st.end) { st.end += dt; if (st.end > 2.2) st.done = true; return; }
+        const N = Math.round(p.balls), r = p.ballR, pr = 0.014, e = p.bounce;
+        if (st.spawned < N && st.t >= st.next) {
+          st.next = st.t + p.every;
+          const col = p.rainbowBalls ? hsl(st.hue + st.spawned * 23, 90, 62) : p.ballColor;
+          const b = makeBall((rnd() - 0.5) * 0.05, st.top, (rnd() - 0.5) * 0.15, 0, r, col);
+          b.bin = -1; b.lastHit = -1;
+          st.balls.push(b);
+          st.spawned++;
+        }
+        for (const b of st.balls) {
+          stepBall(b, p.gravity, dt);
+          // стенки
+          if (b.x - r < -st.W) { b.x = -st.W + r; b.vx = Math.abs(b.vx) * e; }
+          if (b.x + r > st.W) { b.x = st.W - r; b.vx = -Math.abs(b.vx) * e; }
+          if (b.y + r > st.bottom) { b.y = st.bottom - r; b.vy = -Math.abs(b.vy) * 0.25; b.vx *= 0.9; }
+          // гвоздики
+          if (b.y < st.binTop) {
+            for (const g of st.pegs) {
+              const ddx = b.x - g.x, ddy = b.y - g.y, d = Math.hypot(ddx, ddy);
+              if (d < r + pr && d > 0) {
+                const nx = ddx / d, ny = ddy / d;
+                b.x = g.x + nx * (r + pr); b.y = g.y + ny * (r + pr);
+                const vn = b.vx * nx + b.vy * ny;
+                if (vn < 0) {
+                  b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny;
+                  b.vx += (rnd() - 0.5) * 0.12;   // крошечный случайный толчок, как у настоящей доски
+                  g.hit = 1;
+                  if (st.t - b.lastHit > 0.06 && st.t - (st.snd || -1) > 0.07) { b.lastHit = st.t; st.snd = st.t; ev.push({ t: st.t, kind: "bounce", i: g.row }); }
+                }
+              }
+            }
+          } else {
+            // перегородки между корзинами
+            for (let k = 1; k < st.bins.length; k++) {
+              const x = -st.W + k * st.bw;
+              if (Math.abs(b.x - x) < r + 0.005 && b.y > st.binTop) {
+                const sgn = b.x < x ? -1 : 1;
+                b.x = x + sgn * (r + 0.005);
+                b.vx = sgn * Math.abs(b.vx) * e;
+              }
+            }
+            if (b.bin < 0 && b.y > st.binTop + 0.04) {
+              b.bin = clamp(Math.floor((b.x + st.W) / st.bw), 0, st.bins.length - 1);
+              st.bins[b.bin]++;
+              ev.push({ t: st.t, kind: "bounce", i: b.bin + 2 });
+            }
+            b.vx *= 1 - dt * 1.5;
+          }
+        }
+        // шарики толкаются друг с другом
+        const B = st.balls;
+        for (let i = 0; i < B.length; i++) {
+          for (let j = i + 1; j < B.length; j++) {
+            const a = B[i], c = B[j];
+            const dx = c.x - a.x, dy = c.y - a.y;
+            if (Math.abs(dx) > 2 * r || Math.abs(dy) > 2 * r) continue;
+            const d = Math.hypot(dx, dy);
+            if (d >= 2 * r || d === 0) continue;
+            const nx = dx / d, ny = dy / d, push = (2 * r - d) / 2;
+            a.x -= nx * push; a.y -= ny * push; c.x += nx * push; c.y += ny * push;
+            const rv = (c.vx - a.vx) * nx + (c.vy - a.vy) * ny;
+            if (rv < 0) {
+              const imp = (-(1 + e) * rv) / 2;
+              a.vx -= imp * nx; a.vy -= imp * ny; c.vx += imp * nx; c.vy += imp * ny;
+            }
+          }
+        }
+        for (const g of st.pegs) g.hit = Math.max(0, g.hit - dt * 4);
+        if (st.spawned >= N) {
+          const moving = B.some((b) => b.bin < 0 || Math.hypot(b.vx, b.vy) > 0.25);
+          st.settle = moving ? 0 : st.settle + dt;
+          if (st.settle > 0.5 || st.t > N * p.every + 25) {
+            st.end = 1e-6;
+            ev.push({ t: st.t, kind: "break", i: 5 });
+          }
+        }
+      },
+      draw(ctx, st, p, W, H) {
+        const s = frame(ctx, W, H, p.bg);
+        const nb = st.bins.length;
+        const best = Math.max(...st.bins);
+        // корзины
+        for (let k = 0; k < nb; k++) {
+          const x0 = -st.W + k * st.bw;
+          const col = ringColor(p, k, nb, st.t);
+          ctx.globalAlpha = st.end && st.bins[k] === best ? 0.35 + 0.25 * Math.sin(st.end * 12) : 0.14;
+          ctx.fillStyle = col;
+          ctx.fillRect(x0 + 0.006, st.binTop, st.bw - 0.012, st.bottom - st.binTop);
+          ctx.globalAlpha = 1;
+          screenText(ctx, String(st.bins[k]), x0 + st.bw / 2, st.binTop - 0.045, Math.min(0.07, st.bw * 0.5) * s, col, W, H, s);
+        }
+        ctx.strokeStyle = "rgba(255,255,255,.55)";
+        ctx.lineWidth = 0.008;
+        ctx.beginPath();
+        for (let k = 0; k <= nb; k++) { const x = -st.W + k * st.bw; ctx.moveTo(x, st.binTop); ctx.lineTo(x, st.bottom); }
+        ctx.moveTo(-st.W, st.bottom); ctx.lineTo(st.W, st.bottom);
+        ctx.stroke();
+        // гвоздики
+        for (const g of st.pegs) {
+          ctx.fillStyle = g.hit > 0 ? mix(p.pegColor, "#FFE27A", g.hit) : p.pegColor;
+          ctx.beginPath(); ctx.arc(g.x, g.y, 0.014 + g.hit * 0.008, 0, TAU); ctx.fill();
+        }
+        for (const b of st.balls) { pushTrail(b, Math.min(p.trail, 6)); drawBall(ctx, b, s, p.trail > 0); }
+        if (st.end) {
+          const k = st.bins.indexOf(best);
+          bigText(ctx, `КОРЗИНА ${k + 1}: ${best}`, "#FFFFFF");
+        }
+      },
+    },
+
+    // --------------------------------------------- 8. осколки
+    shards: {
+      name: "Осколки",
+      desc: "Кольца собраны из кусочков. Каждый удар разбивает кусочек, шарик прогрызает путь наружу и разносит всё",
+      params: [
+        { k: "rings", label: "Колец", type: "range", min: 2, max: 10, step: 1, def: 5 },
+        { k: "segs", label: "Кусочков в кольце", type: "range", min: 6, max: 40, step: 1, def: 14 },
+        { k: "inner", label: "Внутренний радиус", type: "range", min: 0.15, max: 0.5, step: 0.01, def: 0.3 },
+        { k: "outer", label: "Внешний радиус", type: "range", min: 0.55, max: 0.95, step: 0.01, def: 0.88 },
+        { k: "thick", label: "Толщина колец", type: "range", min: 0.2, max: 0.9, step: 0.05, def: 0.55 },
+        { k: "spin", label: "Вращение колец", type: "range", min: 0, max: 2, step: 0.05, def: 0.35 },
+        { k: "ballR", label: "Размер шарика", type: "range", min: 0.015, max: 0.07, step: 0.002, def: 0.032 },
+        { k: "gravity", label: "Гравитация", type: "range", min: 0, max: 4, step: 0.05, def: 1.3 },
+        { k: "power", label: "Сила удара (мин. скорость)", type: "range", min: 0.8, max: 2.5, step: 0.05, def: 1.35 },
+        ...PALETTE,
+      ],
+      create(p, rnd) {
+        const n = Math.round(p.rings), m = Math.round(p.segs);
+        const inner = Math.min(p.inner, p.outer - 0.1);
+        const rings = [];
+        const sp = n > 1 ? (p.outer - inner) / (n - 1) : 0.2;
+        for (let i = 0; i < n; i++) {
+          rings.push({ r: inner + sp * i, off: rnd() * TAU, dir: i % 2 ? -1 : 1, seg: new Array(m).fill(1) });
+        }
+        const a = rnd() * TAU;
+        const b = makeBall(0, 0, Math.cos(a) * 1.2, Math.sin(a) * 1.2, p.ballR, p.ballColor);
+        return { rings, ball: b, parts: [], t: 0, left: n * m, total: n * m, th: Math.max(0.01, sp * p.thick), end: 0, m };
+      },
+      step(st, p, dt, ev, rnd) {
+        st.t += dt;
+        const b = st.ball;
+        stepBall(b, p.gravity, dt);
+        stepParticles(st.parts, p.gravity * 0.6, dt);
+        if (st.end) { st.end += dt; if (st.end > 1.6) st.done = true; }
+        const stall = st.t - (st.lastHit || 0);
+        if (!st.end && (stall > 1.5 || st.left <= Math.ceil(st.total * 0.08))) {
+          let best = null, bd = 1e9;
+          for (const R of st.rings) {
+            const base = R.off + R.dir * p.spin * st.t;
+            for (let k = 0; k < st.m; k++) {
+              if (!R.seg[k]) continue;
+              const a = base + (k + 0.5) * (TAU / st.m), x = Math.cos(a) * R.r, y = Math.sin(a) * R.r;
+              const dd = Math.hypot(x - b.x, y - b.y);
+              if (dd < bd) { bd = dd; best = [x, y]; }
+            }
+          }
+          if (best) {
+            // плавно подруливаем к цели (не притяжение — иначе шарик кружит вокруг кусочка как спутник)
+            const sp = Math.max(p.power, Math.hypot(b.vx, b.vy));
+            const k = Math.min(1, dt * Math.min(4, 0.4 + stall * 0.6));
+            b.vx += (((best[0] - b.x) / (bd || 1)) * sp - b.vx) * k;
+            b.vy += (((best[1] - b.y) / (bd || 1)) * sp - b.vy) * k - p.gravity * dt * Math.min(1, stall * 0.3);
+          }
+        }
+        const d = Math.hypot(b.x, b.y) || 1e-6;
+        const nx = b.x / d, ny = b.y / d;
+        const vr = b.vx * nx + b.vy * ny;
+        for (let i = 0; i < st.rings.length; i++) {
+          const R = st.rings[i];
+          if (Math.abs(d - R.r) > b.r + st.th / 2) continue;
+          const ang = Math.atan2(b.y, b.x) - (R.off + R.dir * p.spin * st.t);
+          const k = Math.floor((((ang % TAU) + TAU) % TAU) / (TAU / st.m)) % st.m;
+          if (!R.seg[k]) continue;
+          // удар: кусочек разбит, шарик отскакивает от кольца
+          const fromInside = d < R.r;
+          if ((fromInside && vr <= 0) || (!fromInside && vr >= 0)) continue;
+          R.seg[k] = 0;
+          st.left--;
+          st.lastHit = st.t;
+          b.vx -= 2 * vr * nx; b.vy -= 2 * vr * ny;
+          const spd = Math.hypot(b.vx, b.vy), want = clamp(spd, p.power, 3.2);
+          b.vx *= want / (spd || 1); b.vy *= want / (spd || 1);
+          const lim = fromInside ? R.r - st.th / 2 - b.r - 1e-4 : R.r + st.th / 2 + b.r + 1e-4;
+          b.x = nx * lim; b.y = ny * lim;
+          ev.push({ t: st.t, kind: st.left ? "bounce" : "break", i: st.total - st.left });
+          const col = ringColor(p, i, st.rings.length, st.t);
+          const a0 = R.off + R.dir * p.spin * st.t + (k + 0.5) * (TAU / st.m);
+          for (let q = 0; q < 14; q++) {
+            const sp = 0.2 + rnd() * 0.6, a = a0 + (rnd() - 0.5) * (TAU / st.m);
+            st.parts.push({ x: Math.cos(a) * R.r, y: Math.sin(a) * R.r, vx: Math.cos(a) * sp + (rnd() - 0.5) * 0.4, vy: Math.sin(a) * sp - rnd() * 0.3,
+              life: 1, ttl: 0.5 + rnd() * 0.6, s: 0.012 + rnd() * 0.012, c: col });
+          }
+          if (!st.left && !st.end) st.end = 1e-6;
+          break;
+        }
+        if (bounceInside(b, 1, p.power * 0.9, 1)) ev.push({ t: st.t, kind: "bounce", i: 0 });
+      },
+      draw(ctx, st, p, W, H) {
+        const s = frame(ctx, W, H, p.bg);
+        ctx.lineWidth = 0.012;
+        ctx.strokeStyle = "rgba(255,255,255,.35)";
+        ctx.beginPath(); ctx.arc(0, 0, 1.006, 0, TAU); ctx.stroke();
+        const seg = TAU / st.m, pad = Math.min(seg * 0.12, 0.04);
+        ctx.lineWidth = st.th;
+        ctx.lineCap = "butt";
+        st.rings.forEach((R, i) => {
+          ctx.strokeStyle = ringColor(p, i, st.rings.length, st.t);
+          const base = R.off + R.dir * p.spin * st.t;
+          for (let k = 0; k < st.m; k++) {
+            if (!R.seg[k]) continue;
+            ctx.beginPath();
+            ctx.arc(0, 0, R.r, base + k * seg + pad, base + (k + 1) * seg - pad);
+            ctx.stroke();
+          }
+        });
+        drawParticles(ctx, st.parts);
+        pushTrail(st.ball, p.trail);
+        drawBall(ctx, st.ball, s);
+        if (st.end) bigText(ctx, "ВСЁ РАЗБИТО!", "#FFFFFF");
+        else if (p.counter !== false) {
+          ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalAlpha = 0.85; ctx.fillStyle = "#FFFFFF";
+          ctx.font = `700 ${Math.round(Math.min(W, H) * 0.05)}px Inter, sans-serif`;
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText(String(st.left), W / 2, H / 2);
+          ctx.restore();
+        }
+      },
+    },
   };
 
   // цвета и названия шариков в «Битве струн»
@@ -732,7 +1124,7 @@ const Zalip = (() => {
       for (let i = 0; i < SUB; i++) {
         if (this.st.done) {
           this.pause += h;
-          if (this.pause > 0.6) { this.round++; this.st = M.create(this.p, this.rnd); this.pause = 0; }
+          if (this.pause > 0.6) { this.round++; this.st = M.create(this.p, this.rnd, this.st); this.pause = 0; }
           continue;
         }
         const ev = [];

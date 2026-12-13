@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -20,6 +20,10 @@
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg>
     <span class="badge" id="badge-cut" hidden></span>
   </button>
+  <button class="rail-btn" data-page="streamers" aria-label="Стримеры: слежка и автонарезка" title="Стримеры: слежка за эфирами и автонарезка">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg>
+    <span class="badge live" id="badge-live" hidden></span>
+  </button>
   <button class="rail-btn" data-page="publish" aria-label="Публикация в TikTok и YouTube Shorts" title="Публикация: TikTok и YouTube Shorts">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>
     <span class="badge" id="badge-publish" hidden></span>
@@ -32,6 +36,10 @@
   </button>
   <button class="rail-btn" data-page="log" aria-label="Журнал" title="Журнал">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+  </button>
+  <div class="rail-spacer"></div>
+  <button class="rail-btn" id="btn-theme" aria-label="Оформление" title="Оформление: тема программы">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.4-9-7.4z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/><circle cx="17" cy="11" r="1"/></svg>
   </button>
 </nav>
 
@@ -106,6 +114,82 @@
     <div class="empty" id="jobs-empty">
       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M4 12h16"/></svg>
       <div><b>Здесь появятся видео</b><br>Вставьте ссылку сверху и нажмите «Нарезать». Можно добавлять новые, пока идут старые.</div>
+    </div>
+  </section>
+
+  <!-- ============ СТРИМЕРЫ ============ -->
+  <section class="page" id="page-streamers" hidden>
+    <header class="page-head">
+      <h1>Стримеры</h1>
+      <div class="row-gap" style="margin-left:auto">
+        <button class="btn ghost" id="mon-folder">Папка с моментами</button>
+        <button class="btn accent mon-go" id="mon-go"><i class="live-dot"></i><span>Начать слежку</span></button>
+      </div>
+      <span class="stats" id="mon-stats"></span>
+    </header>
+
+    <div class="mon-hero" id="mon-hero">
+      <div class="mon-add">
+        <label for="mon-input" class="sr">Ники или ссылки</label>
+        <input id="mon-input" spellcheck="false" autocomplete="off" placeholder="Ник на Twitch или ссылка на канал — можно сразу несколько через пробел">
+        <button class="btn accent" id="mon-add">Добавить</button>
+      </div>
+      <label class="check rights"><input type="checkbox" data-k="mon_rights"><span>Стримеры разрешили нарезать и выкладывать их эфиры <span class="hint">(без этого слежка не запустится)</span></span></label>
+      <div class="mon-error" id="mon-error" hidden></div>
+    </div>
+
+    <div class="mon-grid">
+      <div class="mon-list-wrap">
+        <div class="list-head">
+          <h2>Кого смотрим <span class="muted" id="mon-count"></span></h2>
+          <div class="row-gap">
+            <div class="seg small" role="radiogroup" aria-label="Фильтр">
+              <button data-monf="all" class="on">Все</button><button data-monf="live">В эфире</button><button data-monf="off">Оффлайн</button>
+            </div>
+            <button class="link" id="mon-check">Проверить сейчас</button>
+          </div>
+        </div>
+        <div class="mon-list" id="mon-list"></div>
+        <div class="empty" id="mon-empty">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg>
+          <div><b>Добавьте стримеров</b><br>Впишите ники Twitch сверху (например <i>buster evelone2004 mokrivskyi</i>) и нажмите «Начать слежку». Программа сама увидит, кто вышел в эфир, начнёт запись и будет вырезать смешные моменты.</div>
+        </div>
+      </div>
+
+      <div class="card mon-settings">
+        <div class="card-head"><h2>Как работать</h2></div>
+        <div class="seg block" role="radiogroup" aria-label="Что делать с эфиром">
+          <button data-seg="mon_mode" data-v="clips">Нарезать моменты</button>
+          <button data-seg="mon_mode" data-v="save">Просто сохранять</button>
+        </div>
+        <p class="hint" id="mon-mode-hint"></p>
+        <div class="mon-clip-opts">
+          <div class="field"><span class="field-label">Какие моменты брать</span>
+            <div class="seg small block">
+              <button data-seg="mon_strict" data-v="1">Почти все</button>
+              <button data-seg="mon_strict" data-v="2">Смешные</button>
+              <button data-seg="mon_strict" data-v="3">Только топ</button>
+            </div></div>
+          <div class="grid2">
+            <div class="field"><label class="field-label" for="mon-sec">Длина момента</label><div class="unit"><input id="mon-sec" class="num" data-k="mon_seconds"><span>сек</span></div></div>
+            <div class="field"><label class="field-label" for="mon-parts">Моментов из куска</label><input id="mon-parts" class="num" style="width:100%" data-k="mon_parts"></div>
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="field"><label class="field-label" for="mon-chunk">Разбирать каждые</label><div class="unit"><input id="mon-chunk" class="num" data-k="mon_chunk_min"><span>мин</span></div></div>
+          <div class="field"><label class="field-label" for="mon-max">Писать сразу до</label><div class="unit"><input id="mon-max" class="num" data-k="mon_max_rec"><span>эфиров</span></div></div>
+        </div>
+        <div class="field"><span class="field-label">Качество записи</span>
+          <div class="seg small block">
+            <button data-seg="mon_height" data-v="480">480p</button>
+            <button data-seg="mon_height" data-v="720">720p</button>
+            <button data-seg="mon_height" data-v="1080">1080p</button>
+          </div></div>
+        <div class="field inline"><label class="field-label" for="mon-poll">Проверять эфиры раз в</label><div class="unit"><input id="mon-poll" class="num" data-k="mon_poll"><span>сек</span></div></div>
+        <label class="switch-row mon-clip-opts"><span>Сразу выкладывать моменты<br><span class="hint">в TikTok / YouTube по настройкам «Публикации»</span></span><input type="checkbox" class="switch" data-k="mon_upload"></label>
+        <label class="switch-row"><span>Оставлять записи эфиров<br><span class="hint">иначе кусок удаляется после нарезки</span></span><input type="checkbox" class="switch" data-k="mon_keep"></label>
+        <div class="mon-note" id="mon-note"></div>
+      </div>
     </div>
   </section>
 

@@ -12,6 +12,7 @@ from dataclasses import asdict, fields
 from . import tiktok
 from .config import Banner, Settings, banner_from_dict, fmt_time, load_settings, parse_time, save_settings
 from .jobs import CANCELLED, DONE, FAILED, QUEUED, RUNNING, JobManager
+from .monitor import Monitor, safe_dir
 from .render import BANNER_EXT, IMAGE_EXT, VIDEO_EXT, FillerPicker, clip_count_preview, detect_key_color, parse_ranges
 from .uploads import UploadManager, title_part_from_file
 from .uploads import CANCELLED as U_CANCELLED
@@ -20,12 +21,13 @@ from .uploads import FAILED as U_FAILED
 from .uploads import RUNNING as U_RUNNING
 from .uploads import WAITING as U_WAITING
 
+THEMES = ("dark", "neon", "mint")
 TIME_FIELDS = {"seg_seconds", "skip_start", "skip_end", "min_tail"}
 
 _JOB_KEY = {QUEUED: "queued", DONE: "done", FAILED: "failed", CANCELLED: "cancelled"}
 _PHASE = {"download": ("download", "Скачивание"), "probe": ("download", "Анализ"), "speech": ("speech", "Речь"),
           "cut": ("cut", "Нарезка"), "chat": ("download", "Стрим")}
-PRESET_SKIP = {"tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
+PRESET_SKIP = {"mon_on", "mon_rights", "tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
 _UP_KEY = {U_RUNNING: "upload", U_DONE: "done", U_FAILED: "failed", U_CANCELLED: "cancelled", U_WAITING: "wait"}
 
 
@@ -77,6 +79,19 @@ def settings_from_dict(d: dict, base: Settings) -> Settings:
     if s.main_format not in ("ratio", "source", "16:9", "4:3", "1:1", "4:5"):
         s.main_format = "ratio"
     s.parallel = max(1, min(16, s.parallel))
+    s.mon_chunk_min = max(2.0, min(60.0, s.mon_chunk_min))
+    s.mon_parts = max(1, min(10, s.mon_parts))
+    s.mon_seconds = max(10.0, min(180.0, s.mon_seconds))
+    s.mon_strict = max(1, min(3, s.mon_strict))
+    s.mon_max_rec = max(1, min(30, s.mon_max_rec))
+    s.mon_poll = max(30, min(600, s.mon_poll))
+    s.stream_strict = max(0, min(3, s.stream_strict))
+    if s.mon_height not in (360, 480, 720, 1080):
+        s.mon_height = 720
+    if s.mon_mode not in ("clips", "save"):
+        s.mon_mode = "clips"
+    if s.theme not in THEMES:
+        s.theme = "dark"
     s.tt_interval = max(0.0, s.tt_interval)
     if s.split_mode in ("parts", "both") and s.parts < 1:
         raise ValueError("Количество частей должно быть от 1")
@@ -144,6 +159,9 @@ class Api:
         self._login: dict = {"state": "idle"}
         self._login_cancel = threading.Event()
         self.last_ping = 0.0
+        self._monitor = Monitor(lambda: self._settings, self._manager.add, log=self._log, remove_job=self._manager.remove)
+        if self._settings.mon_on and self._settings.mon_rights and self._monitor.streamers:
+            self._monitor.start()
 
     # ------------------------------------------------------------ служебное
     def _log(self, msg):
@@ -447,7 +465,7 @@ class Api:
         s.skip_end = t.get("end", self._settings.skip_end)
         if j.duration and s.skip_start + s.skip_end >= j.duration - 1:
             return {"ok": False, "error": f"Обрезка больше самого видео (оно {fmt_time(j.duration)})"}
-        self._manager.add(j.source, s)
+        self._manager.add(j.source, s, j.fixed_title)
         if j.state != DONE:
             self._manager.remove(j)
         return {"ok": True}
@@ -604,7 +622,7 @@ class Api:
                 "progress": round(j.progress, 4), "done": j.clips_done, "total": j.clips_total,
                 "thumb": j.thumb, "duration": fmt_time(j.duration) if j.duration else "",
                 "mode": self._mode_label(j.settings), "hasError": bool(j.error), "outDir": j.out_dir,
-                "warnings": list(j.warnings),
+                "warnings": list(j.warnings), "stream": j.settings.split_mode == "stream",
             })
         ups = []
         for t in list(self._uploads.tasks):
@@ -616,7 +634,79 @@ class Api:
             start = max(0, min(int(log_from or 0), len(self._log_lines)))
             lines, total = self._log_lines[start:], len(self._log_lines)
         return {"jobs": jobs, "uploads": ups, "log": lines, "logTotal": total,
-                "accounts": self.tt_accounts(), "login": dict(self._login)}
+                "accounts": self.tt_accounts(), "login": dict(self._login), "monitor": self._monitor.view()}
+
+    # ------------------------------------------------------------ стримеры
+    def mon_add(self, text):
+        added, bad = self._monitor.add(text)
+        if not added and bad:
+            return {"ok": False, "error": "Не понял: " + ", ".join(bad[:3]) + ". Пишите ник Twitch или ссылку на канал."}
+        if not added:
+            return {"ok": False, "error": "Эти стримеры уже в списке"}
+        return {"ok": True, "added": len(added), "bad": bad}
+
+    @staticmethod
+    def open_url(url):
+        import webbrowser
+
+        if not str(url).startswith(("https://", "http://")):
+            return False
+        webbrowser.open(str(url))
+        return True
+
+    def mon_remove(self, sid):
+        return self._monitor.remove(sid)
+
+    def mon_enable(self, sid, on):
+        return self._monitor.set_enabled(sid, on)
+
+    def mon_move(self, sid, delta):
+        self._monitor.move(sid, delta)
+        return True
+
+    def mon_start(self):
+        s = self._settings
+        if not s.mon_rights:
+            return {"ok": False, "error": "Отметьте, что стримеры разрешили нарезать их эфиры"}
+        if not self._monitor.streamers:
+            return {"ok": False, "error": "Добавьте хотя бы одного стримера"}
+        if s.mon_mode == "clips":
+            chk = copy.deepcopy(s)
+            chk.split_mode = "length"
+            err, _w = self._validate(chk)
+            if err:
+                return {"ok": False, "error": err}
+        self._monitor.start()
+        s.mon_on = True
+        save_settings(s)
+        return {"ok": True}
+
+    def mon_stop(self):
+        threading.Thread(target=self._monitor.stop, daemon=True).start()
+        self._settings.mon_on = False
+        save_settings(self._settings)
+        return {"ok": True}
+
+    def mon_check(self):
+        self._monitor.last_poll = 0
+        for st in self._monitor.streamers:
+            st.last_check = 0
+        self._monitor._wake.set()
+        return True
+
+    def mon_open(self, sid=None):
+        s = self._settings
+        if sid:
+            st = self._monitor.get(sid)
+            if not st:
+                return False
+            for p in (os.path.join(s.output_dir, "Стримеры", safe_dir(st.name)), st.rec_dir):
+                if p and os.path.isdir(p):
+                    return open_path(p)
+            return False
+        p = os.path.join(s.output_dir, "Стримеры")
+        os.makedirs(p, exist_ok=True)
+        return open_path(p)
 
     # ------------------------------------------------------------ TikTok
     def tt_accounts(self):
@@ -866,10 +956,11 @@ class Api:
 
     # ------------------------------------------------------------ выход
     def _busy(self):
-        return any(j.state in (RUNNING, QUEUED) for j in self._manager.jobs) or \
+        return self._monitor.running or any(j.state in (RUNNING, QUEUED) for j in self._manager.jobs) or \
             any(not t.finished for t in self._uploads.tasks)
 
     def _shutdown(self):
+        self._monitor.stop(process_tail=False)
         for j in list(self._manager.jobs):
             if not j.finished:
                 self._manager.cancel(j)

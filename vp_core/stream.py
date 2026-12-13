@@ -310,7 +310,7 @@ def _smooth(x, k):
     return out[sh:] + [out[-1]] * sh if len(out) > sh else out
 
 
-def pick_from_chat(messages, duration, count, length, delay=5.0, start=0.0, end=None, min_gap=4.0):
+def pick_from_chat(messages, duration, count, length, delay=5.0, start=0.0, end=None, min_gap=4.0, min_score=0.0):
     """Моменты по всплескам чата. Окно ставится так, чтобы реакция чата (минус задержка)
     была ближе к концу ролика: сначала то, что вызвало реакцию, потом сама реакция.
     Возвращает [(начало, длина, описание)] по времени."""
@@ -319,6 +319,7 @@ def pick_from_chat(messages, duration, count, length, delay=5.0, start=0.0, end=
     sm = _smooth(w, 4)
     base = _smooth(w, 240)  # фон: насколько чат активен в этой части стрима
     score = [s / (b + 0.5) * (1 + s) ** 0.5 for s, b in zip(sm, base)]
+    ratio = [s / (b + 0.5) for s, b in zip(sm, base)]  # во сколько раз чат оживился против фона
     L = max(3.0, float(length))
     post = min(8.0, L * 0.3)
     order = sorted(range(len(score)), key=lambda i: score[i], reverse=True)
@@ -326,6 +327,8 @@ def pick_from_chat(messages, duration, count, length, delay=5.0, start=0.0, end=
     for i in order:
         if len(chosen) >= count or score[i] <= 0:
             break
+        if ratio[i] < min_score:
+            continue
         moment = i - delay
         a = max(start, min(moment - (L - post), end - L))
         b = a + L
