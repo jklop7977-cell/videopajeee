@@ -27,7 +27,7 @@ TIME_FIELDS = {"seg_seconds", "skip_start", "skip_end", "min_tail"}
 _JOB_KEY = {QUEUED: "queued", DONE: "done", FAILED: "failed", CANCELLED: "cancelled"}
 _PHASE = {"download": ("download", "Скачивание"), "probe": ("download", "Анализ"), "speech": ("speech", "Речь"),
           "cut": ("cut", "Нарезка"), "chat": ("download", "Стрим")}
-PRESET_SKIP = {"mon_on", "mon_rights", "ai_key", "ctx_streamer", "ctx_game", "ctx_title", "tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
+PRESET_SKIP = {"mon_on", "mon_rights", "ai_key", "ai_keys", "ctx_streamer", "ctx_game", "ctx_title", "tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
 _UP_KEY = {U_RUNNING: "upload", U_DONE: "done", U_FAILED: "failed", U_CANCELLED: "cancelled", U_WAITING: "wait"}
 
 
@@ -407,11 +407,12 @@ class Api:
         if s.split_mode == "stream" and s.stream_chat_file and not os.path.isfile(s.stream_chat_file):
             return "Файл чата не найден — выберите его заново или уберите", warnings
         if s.hook_enabled and s.ai_hook:
-            from .ai_caption import available, has_key
-            if not available():
+            from .ai_caption import PROVIDERS, ai_keys, available, has_key
+            if not available(s.ai_provider):
                 return "ИИ-подписи: модуль anthropic не установлен — обновите SlopMaker", warnings
-            if not has_key(s.ai_key):
-                warnings.append("ИИ-подписи: не задан ключ Anthropic API (Надписи → Ключ) — подписей не будет")
+            if not has_key(s.ai_provider, ai_keys(s)):
+                name = PROVIDERS.get(s.ai_provider, ("ИИ",))[0]
+                warnings.append(f"ИИ-подписи: не задан ключ {name} (Надписи → Ключ) — подписей не будет")
         if s.tt_auto and not self._store.enabled():
             warnings.append("Автопубликация включена, но нет включённых аккаунтов TikTok")
         return None, warnings
@@ -704,6 +705,22 @@ class Api:
             st.last_check = 0
         self._monitor._wake.set()
         return True
+
+    def ai_test(self):
+        """Пробная подпись по выдуманному отрывку — проверить ключ и провайдера."""
+        from .ai_caption import AIError, ai_keys, make_hook
+
+        s = self._settings
+        try:
+            l1, l2 = make_hook(s.ai_provider, ai_keys(s), s.ai_models, s.ai_name or "evelone2004",
+                               "КАТКИ С ПАЦАНАМИ, ЗАХОДИ", "Counter-Strike",
+                               "ахаха смотри он вообще не видит что я его вижу, симпл ну ты чего, ахаха",
+                               ["KEKW", "ахахах вх", "СИМПЛ ЛОХ", "LUL", "ору", "он с читами KEKW"], s.ai_hint)
+        except AIError as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"Ошибка: {e}"}
+        return {"ok": True, "text": f"{l1} / {l2}"}
 
     # ------------------------------------------------------------ область вебки
     @staticmethod

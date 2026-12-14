@@ -215,19 +215,20 @@ class Job:
     # ------------------------------------------------------------------ ИИ-подпись
     def _ai_hook(self, i, src, cs, cl, words_by, log):
         """Две строки подписи от ИИ или None (тогда берётся обычный текст заголовка)."""
-        from .ai_caption import AIError, has_key, make_hook
+        from .ai_caption import AIError, ai_keys, has_key, make_hook
 
         s = self.settings
-        if not has_key(s.ai_key):
+        keys = ai_keys(s)
+        if not has_key(s.ai_provider, keys):
             if i == 0:
-                self.warnings.append("Подписи ИИ нет: не задан ключ Anthropic API (Надписи → Ключ)")
-                log(f"[{self.id}] Подпись ИИ: не задан ключ Anthropic API — ролики без подписи")
+                self.warnings.append("Подписи ИИ нет: не задан ключ (Надписи → Ключ)")
+                log(f"[{self.id}] Подпись ИИ: не задан ключ {s.ai_provider} — ролики без подписи")
             return []
         self.detail = f"ИИ придумывает подпись {i + 1}"
         speech = " ".join(w for w, _a, _b in words_in(words_by.get(src, []), cs, cl))
         chat = self.clip_chat[i] if i < len(self.clip_chat) else []
         try:
-            l1, l2 = make_hook(s.ai_key, s.ai_name or s.ctx_streamer, s.ctx_title or self.title, s.ctx_game,
+            l1, l2 = make_hook(s.ai_provider, keys, s.ai_models, s.ai_name or s.ctx_streamer, s.ctx_title or self.title, s.ctx_game,
                                speech, chat, s.ai_hint)
         except AIError as e:
             self.warnings.append(f"Часть {i + 1:02d}: подпись ИИ не получилась — {e}")

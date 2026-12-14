@@ -458,3 +458,4 @@ div.mon-clip-opts { display: flex; flex-direction: column; gap: 14px; }
 .cam-rect i { position: absolute; right: -6px; bottom: -6px; width: 12px; height: 12px; background: #FFD400; border-radius: 3px; cursor: nwse-resize; }
 #cam-prev { width: 135px; height: 240px; border-radius: 10px; background: #000; flex: none; }
 @media (max-width: 560px) { .cam-wrap { flex-direction: column; align-items: center; } }
+.hint.bad { color: var(--err); }

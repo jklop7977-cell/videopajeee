@@ -330,7 +330,7 @@ function renderSide() {
   $("#rows").innerHTML = rows.map(([id, k, v]) =>
     `<button class="row" data-drawer="${id}"><span><span class="row-k">${k}</span><span class="row-v">${esc(v)}</span></span><span class="row-a">${id === "publish" ? "Открыть" : "Изменить"}</span></button>`).join("");
   if ($("#lay-filler")) { $("#lay-filler").hidden = S.layout === "cam"; $("#lay-cam").hidden = S.layout !== "cam"; }
-  if ($("#ai-box")) $("#ai-box").hidden = !S.ai_hook;
+  if ($("#ai-box")) { $("#ai-box").hidden = !S.ai_hook; renderAI(); }
   if ($("#hook-outline")) { $("#hook-outline").hidden = S.hook_style !== "outline"; $("#hook-box").hidden = S.hook_style === "outline"; }
   if (!$("#filler-count")) return;
   $("#filler-count").textContent = !S.filler_dir ? "Папка не выбрана" : FILLERS < 0 ? "Такой папки нет" : `Найдено видео: ${FILLERS}${FILLERS === 0 ? " — добавьте туда ролики" : ""}`;
@@ -444,8 +444,14 @@ const DRAWERS = {
       <div class="seg block small"><button data-seg="hook_style" data-v="outline">Белый + жёлтый, обводка</button><button data-seg="hook_style" data-v="box">На плашке</button></div></div>
     <label class="switch-row"><span>Придумывать подпись ИИ<br><span class="hint">по речи, чату и названию стрима: «ЭВЕЛОН С ВХ УГАРАЕТ / НАД СИМПЛОМ»</span></span><input type="checkbox" class="switch" data-k="ai_hook" data-live></label>
     <div id="ai-box" class="ai-box" hidden>
-      <div class="field"><label class="field-label" for="d-aikey">Ключ Anthropic API</label><input id="d-aikey" type="password" data-k="ai_key" spellcheck="false" autocomplete="off" placeholder="sk-ant-…">
-        <span class="hint">Ключ создаётся на console.anthropic.com → API Keys. Запросы платные, но одна подпись стоит копейки. Без ключа ролики делаются без подписи.</span></div>
+      <div class="field"><span class="field-label">Какой ИИ</span>
+        <select data-k="ai_provider" data-live aria-label="Какой ИИ">${Object.entries(AI_PROV).map(([k, p]) => `<option value="${k}">${p.name}${p.tag ? " — " + p.tag : ""}</option>`).join("")}</select>
+        <span class="hint" id="ai-about"></span></div>
+      <div class="grid2">
+        <div class="field" id="ai-key-f"><label class="field-label" for="d-aikey">Ключ</label><input id="d-aikey" type="password" data-aikey spellcheck="false" autocomplete="off"></div>
+        <div class="field"><label class="field-label" for="d-aimodel">Модель</label><input id="d-aimodel" data-aimodel spellcheck="false" list="ai-models"><datalist id="ai-models"></datalist></div>
+      </div>
+      <div class="pick"><button class="btn ghost small" id="btn-ai-test">Проверить</button><span class="hint" id="ai-test-res"></span></div>
       <div class="grid2">
         <div class="field"><label class="field-label" for="d-ainame">Как звать стримера</label><input id="d-ainame" data-k="ai_name" spellcheck="false" placeholder="Эвелон"></div>
         <div class="field"><label class="field-label" for="d-aihint">Пожелания</label><input id="d-aihint" data-k="ai_hint" spellcheck="false" placeholder="больше иронии"></div>
@@ -478,6 +484,48 @@ const DRAWERS = {
     <label class="switch-row"><span>Хранить скачанные оригиналы (папка «_исходники»)</span><input type="checkbox" class="switch" data-k="keep_source"></label>
     <p class="note">Для каждого видео создаётся своя папка: «Название / Название - часть 01.mp4». 2–3 видео одновременно обычно оптимально.</p>`],
 };
+const AI_PROV = {
+  gemini: { name: "Gemini", tag: "бесплатно", model: "gemini-2.5-flash", ph: "AIza…", models: ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"],
+    about: "Бесплатно с лимитом в день. Ключ: aistudio.google.com → Get API key. Из России — только через VPN." },
+  deepseek: { name: "DeepSeek", tag: "копейки", model: "deepseek-chat", ph: "sk-…", models: ["deepseek-chat"],
+    about: "Почти даром (тысяча подписей — центы), нужно пополнить баланс. Работает из России. Ключ: platform.deepseek.com → API keys." },
+  openrouter: { name: "OpenRouter", tag: "есть бесплатные", model: "", ph: "sk-or-…", models: [],
+    about: "Есть бесплатные модели (:free) с дневным лимитом. Модель можно не писать — возьмётся бесплатная. Ключ: openrouter.ai → Keys." },
+  claude: { name: "Claude", tag: "платно", model: "claude-opus-5-5", ph: "sk-ant-…", models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+    about: "Платно: Opus — около цента за подпись, Haiku — в 50 раз дешевле. Ключ: console.anthropic.com → API Keys." },
+  ollama: { name: "Ollama", tag: "бесплатно, на компьютере", model: "qwen2.5:7b", ph: "", models: ["qwen2.5:7b", "qwen2.5:14b", "llama3.1:8b", "gemma2:9b"], nokey: true,
+    about: "Бесплатно и без интернета, на этом компьютере. Установите Ollama с ollama.com и выполните «ollama pull qwen2.5:7b». Маленькие модели пишут попроще." },
+};
+function renderAI() {
+  const pv = AI_PROV[S.ai_provider] ? S.ai_provider : "gemini";
+  const P = AI_PROV[pv];
+  if (!$("#ai-about")) return;
+  $("#ai-about").textContent = P.about;
+  $("#ai-key-f").hidden = !!P.nokey;
+  const k = $("#d-aikey"), m = $("#d-aimodel");
+  k.placeholder = P.ph;
+  m.placeholder = P.model || "бесплатная сама";
+  if (document.activeElement !== k) k.value = (S.ai_keys || {})[pv] || (pv === "claude" ? S.ai_key || "" : "");
+  if (document.activeElement !== m) m.value = (S.ai_models || {})[pv] || "";
+  $("#ai-models").innerHTML = P.models.map((x) => `<option value="${esc(x)}">`).join("");
+}
+document.addEventListener("input", (e) => {
+  const k = e.target.closest("[data-aikey]"), m = e.target.closest("[data-aimodel]");
+  if (!k && !m) return;
+  const pv = S.ai_provider;
+  if (k) S.ai_keys = { ...(S.ai_keys || {}), [pv]: k.value.trim() };
+  if (m) S.ai_models = { ...(S.ai_models || {}), [pv]: m.value.trim() };
+  scheduleSave();
+});
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest("#btn-ai-test")) return;
+  const res = $("#ai-test-res");
+  res.textContent = "Спрашиваю ИИ…"; res.classList.remove("bad");
+  await flushSave();
+  const r = await api("ai_test");
+  res.textContent = r.ok ? "Работает: " + r.text : r.error;
+  res.classList.toggle("bad", !r.ok);
+});
 const CAM_PRESETS = [["Слева вверху", [0, 0, 0.26, 0.34]], ["Справа вверху", [0.74, 0, 0.26, 0.34]], ["Слева внизу", [0, 0.66, 0.26, 0.34]], ["Справа внизу", [0.74, 0.66, 0.26, 0.34]]];
 function sameRect(a, b) { return a && b && a.length === 4 && a.every((v, i) => Math.abs(v - b[i]) < 0.002); }
 function camHint() {

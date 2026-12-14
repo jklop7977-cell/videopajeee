@@ -163,7 +163,10 @@ class Settings:
     hook_color2: str = "#FFD400"      # цвет второй строки (стиль outline)
     hook_font: str = "Montserrat Black"
     ai_hook: bool = False             # подпись придумывает ИИ по речи, чату и названию эфира
-    ai_key: str = ""                  # ключ Anthropic API (пусто — из ANTHROPIC_API_KEY / ant auth login)
+    ai_provider: str = "gemini"       # claude | gemini | deepseek | openrouter | ollama
+    ai_keys: dict = field(default_factory=dict)    # ключи по провайдерам
+    ai_models: dict = field(default_factory=dict)  # своя модель по провайдерам (пусто — по умолчанию)
+    ai_key: str = ""                  # старое поле: ключ Anthropic (переносится в ai_keys["claude"])
     ai_name: str = ""                 # как называть стримера в подписях (если пусто — ник канала)
     ai_hint: str = ""                 # свои пожелания к подписям
     # контекст для подписи (заполняется программой для каждой задачи)
