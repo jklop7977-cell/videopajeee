@@ -162,6 +162,7 @@ class Api:
         self._monitor = Monitor(lambda: self._settings, self._manager.add, log=self._log, remove_job=self._manager.remove)
         if self._settings.mon_on and self._settings.mon_rights and self._monitor.streamers:
             self._monitor.start()
+        self._monitor.watch()
 
     # ------------------------------------------------------------ служебное
     def _log(self, msg):
@@ -961,6 +962,7 @@ class Api:
 
     def _shutdown(self):
         self._monitor.stop(process_tail=False)
+        self._monitor.close()
         for j in list(self._manager.jobs):
             if not j.finished:
                 self._manager.cancel(j)

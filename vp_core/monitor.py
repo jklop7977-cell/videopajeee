@@ -305,6 +305,8 @@ class Monitor:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread = None
+        self._closed = threading.Event()
+        self._watch_thread = None
         self.chat = TwitchChat(log=log)
         # подменяются в тестах
         self.check_twitch = twitch_status
@@ -322,7 +324,7 @@ class Monitor:
                 data = json.load(f)
             for d in data:
                 st = Streamer(d["kind"], d["key"], d.get("name") or d["key"], bool(d.get("enabled", True)))
-                st.status = OFFLINE
+                st.status = CHECKING if st.enabled else OFFLINE
                 self.streamers.append(st)
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -348,7 +350,7 @@ class Monitor:
                 if any(s.kind == kind and s.key == key for s in self.streamers):
                     continue
                 st = Streamer(kind, key, name)
-                st.status = CHECKING if self.running else OFFLINE
+                st.status = CHECKING
                 self.streamers.append(st)
                 added.append(st)
             self.save()
@@ -380,7 +382,7 @@ class Monitor:
                 self._stop_rec(st, final=True)
                 st.status = OFFLINE
             else:
-                st.status = CHECKING if self.running else OFFLINE
+                st.status = CHECKING
                 self.last_poll = 0
                 self._wake.set()
             self.save()
@@ -419,8 +421,11 @@ class Monitor:
         self._wake.set()
         with self._lock:
             for st in self.streamers:
+                was_rec = st.status == RECORDING
                 self._stop_rec(st, final=process_tail)
-                st.status = OFFLINE
+                # кто в эфире — остаётся «В эфире»: статусы проверяются и без слежки
+                if was_rec or st.status == WAITING:
+                    st.status = LIVE
             self.running = False
         self.chat.set_channels([])
         self.chat.stop()
@@ -428,6 +433,33 @@ class Monitor:
 
     def recording_count(self):
         return sum(1 for s in self.streamers if s.status == RECORDING)
+
+    # ---------------- статусы без слежки
+    def watch(self):
+        """Фоновая проверка «кто в эфире», пока программа открыта — даже если слежка (запись) выключена."""
+        if self._watch_thread is None or not self._watch_thread.is_alive():
+            self._watch_thread = threading.Thread(target=self._watch_loop, daemon=True)
+            self._watch_thread.start()
+
+    def close(self):
+        self._closed.set()
+        self._wake.set()
+
+    def _watch_loop(self):
+        while not self._closed.is_set():
+            try:
+                s = self.get_settings()
+                if not self.running and any(st.enabled for st in self.streamers) \
+                        and time.time() - self.last_poll >= max(15, int(s.mon_poll)):
+                    self.last_poll = time.time()
+                    self._poll(s)
+            except Exception as e:  # noqa: BLE001
+                self.error = str(e)
+            if self.running:
+                self._closed.wait(2.0)       # пока идёт слежка, статусы проверяет её цикл
+            else:
+                self._wake.wait(2.0)
+                self._wake.clear()
 
     # ---------------- основной цикл
     def _loop(self):
@@ -453,8 +485,15 @@ class Monitor:
                 res = self.check_twitch([st.key for st in tw])
                 self.error = ""
             except Exception as e:  # noqa: BLE001
-                self.error = f"Не получилось узнать, кто в эфире: {e}"
-                res = {}
+                self.log(f"[стримеры] Twitch не ответил ({e}), проверяю через yt-dlp")
+                res, fails = {}, 0
+                for st in tw:
+                    try:
+                        res[st.key] = self.check_url(f"https://www.twitch.tv/{st.key}", s.mon_height)
+                    except Exception as e2:  # noqa: BLE001
+                        fails += 1
+                        st.status, st.error = ERROR, str(e2)[:160]
+                self.error = f"Не получилось узнать, кто в эфире: {e}" if fails == len(tw) else ""
             for st in tw:
                 r = res.get(st.key)
                 if r is None:
@@ -494,6 +533,7 @@ class Monitor:
             st.status = OFFLINE
             st.live_since = 0.0
             st.viewers = 0
+            st.title = st.game = ""
 
     def _tick(self, s):
         """Запустить запись тем, кто в эфире (с учётом лимита), разобрать готовые куски, убрать отработанное."""

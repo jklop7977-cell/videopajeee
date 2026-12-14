@@ -1005,6 +1005,7 @@ function renderMonitor(m) {
   go.lastElementChild.textContent = m.running ? "Остановить слежку" : "Начать слежку";
   const parts = [`${m.streamers.length} в списке`, `${m.live} в эфире`];
   if (m.running) parts.push(`${m.recording} пишется`, S.mon_mode === "save" ? "" : `${m.clips} моментов`);
+  else if (m.live) parts.push("запись начнётся после «Начать слежку»");
   if (m.pending) parts.push(`${m.pending} в разборе`);
   $("#mon-stats").textContent = parts.filter(Boolean).join(" · ");
   $("#mon-count").textContent = m.streamers.length ? `· ${m.streamers.length}` : "";
