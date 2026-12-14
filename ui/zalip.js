@@ -163,16 +163,26 @@ const Zalip = (() => {
     ctx.restore();
   }
 
-  // стенки спирали над и под точкой (rho, локальный угол phiL): радиусы ближайших витков
+  // стенки спирали над и под точкой (rho, локальный угол phiL): радиусы ближайших витков и их наклон q = (dr/dθ)/r.
+  // Снаружи спирали — кольцо до невидимой границы bound; хвост спирали уходит от конца до этой границы
+  // и превращает кольцо в тупик, от которого шарик разворачивается обратно.
   function spiralGap(st, rho, phiL) {
     const ph = (((phiL % TAU) + TAU) % TAU) / TAU;
     const nb = Math.floor((rho - st.r0) / st.k - ph);
-    let below;
+    let below, qb = 0, above, qa = 0, ins = true;
     if (nb < 0) below = -1;
-    else below = st.r0 + st.k * (ph + Math.min(nb, st.turns - 1));
-    const na = Math.max(0, nb + 1);
-    const above = Math.min(st.rim, na < st.turns ? st.r0 + st.k * (ph + na) : st.rim);
-    return { below, above };
+    else { below = st.r0 + st.k * (ph + Math.min(nb, st.turns - 1)); qb = st.b / below; }
+    const na = Math.max(0, nb + 1), out = na >= st.turns;
+    if (!out) { above = Math.min(st.rim, st.r0 + st.k * (ph + na)); qa = st.b / above; }
+    else {
+      above = st.bound; ins = false;
+      const a = ph * TAU;
+      if (a < st.tailA) {
+        const rt = st.rim + a * (st.b + a * st.tailC), sl = (st.b + 2 * a * st.tailC) / rt;   // плавно продолжает виток
+        if (rho >= rt) { below = rt; qb = sl; } else { above = rt; qa = sl; ins = true; }
+      }
+    }
+    return { below, above, qb, qa, out, ins };   // out — вне витков, ins — внутри спирали или под хвостом
   }
 
   // ---------------------------------------------------------- режимы
@@ -1074,37 +1084,40 @@ const Zalip = (() => {
     // Вся физика считается в системе спирали, вращение спирали — только для красоты.
     spiral: {
       name: "Спираль",
-      desc: "Шарик катится по спирали к центру, врезается в плитки, разбивает их и отлетает. В центре кристалл",
+      desc: "Шарик кружит вокруг спирали, залетает в неё и откалывает плитки с краю, пока не доберётся до кристалла в центре",
       params: [
         { k: "turns", label: "Витков", type: "range", min: 2, max: 8, step: 1, def: 4 },
         { k: "inner", label: "Размер центра", type: "range", min: 0.08, max: 0.25, step: 0.01, def: 0.13 },
-        { k: "cells", label: "Плиток поперёк коридора", type: "range", min: 2, max: 6, step: 1, def: 3 },
+        { k: "cells", label: "Плиток поперёк коридора", type: "range", min: 2, max: 6, step: 1, def: 4 },
         { k: "hp", label: "Прочность плиток (ударов)", type: "range", min: 1, max: 5, step: 1, def: 1 },
-        { k: "drive", label: "Разгон вдоль спирали", type: "range", min: 1, max: 10, step: 0.1, def: 7 },
-        { k: "gravity", label: "Притяжение к центру", type: "range", min: 0, max: 4, step: 0.05, def: 1.2 },
-        { k: "bounce", label: "Отскок от плиток", type: "range", min: 0.1, max: 0.9, step: 0.05, def: 0.3 },
-        { k: "ballFrac", label: "Размер шарика (доля коридора)", type: "range", min: 0.18, max: 0.42, step: 0.01, def: 0.3 },
-        { k: "spin", label: "Вращение спирали (для красоты)", type: "range", min: 0, max: 1, step: 0.05, def: 0.12 },
+        { k: "power", label: "Плиток за один залёт", type: "range", min: 5, max: 60, step: 1, def: 30 },
+        { k: "drive", label: "Тяга к плиткам", type: "range", min: 0, max: 40, step: 0.5, def: 20 },
+        { k: "chunk", label: "Откалывает плитки вокруг (рядов)", type: "range", min: 0, max: 2, step: 1, def: 1 },
+        { k: "gravity", label: "Притяжение к центру", type: "range", min: 0, max: 12, step: 0.1, def: 6 },
+        { k: "vmin", label: "Скорость шарика", type: "range", min: 0.8, max: 4, step: 0.1, def: 2.4 },
+        { k: "wallBounce", label: "Отскок от стенок", type: "range", min: 0, max: 1, step: 0.05, def: 0.3 },
+        { k: "bounce", label: "Отскок от плиток", type: "range", min: 0.1, max: 1, step: 0.05, def: 0.9 },
+        { k: "ballFrac", label: "Размер шарика (доля коридора)", type: "range", min: 0.18, max: 0.42, step: 0.01, def: 0.36 },
+        { k: "spin", label: "Вращение спирали (для красоты)", type: "range", min: 0, max: 1, step: 0.05, def: 0 },
         { k: "wall", label: "Толщина стенки", type: "range", min: 0.006, max: 0.03, step: 0.001, def: 0.012 },
         { k: "wallColor", label: "Цвет спирали", type: "color", def: "#38C6F4" },
         { k: "ballColor", label: "Цвет шарика", type: "color", def: "#FFFFFF" },
-        { k: "trail", label: "След шарика", type: "range", min: 0, max: 60, step: 1, def: 10 },
+        { k: "trail", label: "След шарика", type: "range", min: 0, max: 60, step: 1, def: 0 },
         ...PALETTE.map((x) => x.k === "colorIn" ? { ...x, label: "Плитки внутри", def: "#2D7FC0" }
           : x.k === "colorOut" ? { ...x, label: "Плитки снаружи", def: "#1B4F7E" }
           : x.k === "palette" ? { ...x, label: "Цвета плиток" } : x),
       ],
       create(p, rnd) {
-        const turns = Math.round(p.turns), r0 = p.inner, rim = 0.96;
+        // спираль занимает 0.8 радиуса, снаружи — свободное поле, где шарик кружит по орбите
+        const turns = Math.round(p.turns), r0 = p.inner, rim = 0.8, bound = 1.04;
         const k = (rim - r0) / turns;               // ширина коридора
         const c = k / Math.round(p.cells);          // шаг сетки плиток
         const r = k * p.ballFrac, half = p.wall / 2;
-        const st = { turns, r0, rim, k, b: k / TAU, c, half, rot: rnd() * TAU, t: 0, parts: [], hits: 0, end: 0,
-          gem: r0 * 0.62, gemOn: true, lastSnd: -1, wave: 0, hpMax: Math.round(p.hp) };
-        // старт: внешний виток, сразу за глухим концом спирали
-        const ph0 = 0.16 + rnd() * 0.06, a0 = ph0 * TAU;
-        const below = r0 + k * (ph0 + turns - 1);
-        const rhoB = (below + rim) / 2;
-        st.ball = makeBall(Math.cos(a0) * rhoB, Math.sin(a0) * rhoB, 0, 0, r, p.ballColor);
+        const tailA = 1.3, st = { turns, r0, rim, bound, tailA, tailC: (bound - rim - (rim - r0) / turns / TAU * tailA) / (tailA * tailA), k, b: k / TAU, c, half, rot: rnd() * TAU, t: 0, parts: [], hits: 0, end: 0,
+          gem: r0 * 0.62, charge: 0, gemOn: true, lastSnd: -1, wave: 0, hpMax: Math.round(p.hp) };
+        // старт: снаружи спирали, шарик уже летит по кругу
+        const a0 = tailA + 0.3 + rnd() * (TAU - tailA - 0.6), rhoB = (rim + bound) / 2 + 0.03;
+        st.ball = makeBall(Math.cos(a0) * rhoB, Math.sin(a0) * rhoB, Math.sin(a0) * p.vmin, -Math.cos(a0) * p.vmin, r, p.ballColor);
         st.view = makeBall(0, 0, 0, 0, r, p.ballColor);   // шарик в экранных координатах (для отрисовки и следа)
         const tiles = [], grid = new Map(), dyRow = c * Math.sqrt(3) / 2, clear = c * 0.5 + half;
         for (let j = -Math.ceil(rim / dyRow); j <= Math.ceil(rim / dyRow); j++) {
@@ -1114,8 +1127,8 @@ const Zalip = (() => {
             if (rho > rim - clear) continue;
             const g = spiralGap(st, rho, Math.atan2(y, x));
             if (g.below < 0) continue;                         // центр — там кристалл
+            if (g.out) continue;                               // снаружи спирали пусто
             if (rho - g.below < clear || g.above - rho < clear) continue;
-            if (Math.hypot(x - st.ball.x, y - st.ball.y) < r * 2.4) continue;  // место под шарик
             const ph = (((Math.atan2(y, x) % TAU) + TAU) % TAU) / TAU;
             const pos = Math.floor((rho - r0) / k - ph) + ph;   // позиция вдоль коридора, в витках
             const id = tiles.length;
@@ -1159,20 +1172,35 @@ const Zalip = (() => {
         const inCore = g.below < 0;
         // силы: притяжение к центру + разгон вдоль коридора внутрь (по часовой в системе спирали)
         const ex = b.x / rho, ey = b.y / rho;
+        let dr = 0;
         if (inCore) {
-          b.vx -= b.x * 8 * dt; b.vy -= b.y * 8 * dt;
+          // в центре — прямиком к кристаллу
+          b.vx += (-ex * p.vmin * 1.5 - b.vx) * Math.min(1, 12 * dt); b.vy += (-ey * p.vmin * 1.5 - b.vy) * Math.min(1, 12 * dt);
         } else {
-          b.vx += (-ex * p.gravity + ey * p.drive) * dt;
-          b.vy += (-ey * p.gravity - ex * p.drive) * dt;
+          // залетев в спираль, шарик долбит плитки, пока не кончится «заряд», потом его выносит наружу
+          if (!g.ins) st.charge = Math.round(p.power);
+          dr = g.ins && st.charge > 0 ? p.drive : 0;
+          b.vx += (-ex * p.gravity + ey * dr) * dt;
+          b.vy += (-ey * p.gravity - ex * dr) * dt;
         }
-        const sp0 = Math.hypot(b.vx, b.vy);
-        if (sp0 > 3.2) { b.vx *= 3.2 / sp0; b.vy *= 3.2 / sp0; }
+        // шарик летит с постоянной скоростью (как в оригинальных роликах); силы только поворачивают его
+        // (пока долбит плитки — скорость свободная, иначе тяга не смогла бы развернуть шарик)
+        const sp0 = Math.hypot(b.vx, b.vy), vt = dr ? Math.min(sp0, p.vmin * 1.6) : p.vmin;
+        if (sp0 > 1e-6) { b.vx *= vt / sp0; b.vy *= vt / sp0; }
+        else { b.vx = ey * vt; b.vy = -ex * vt; }
+        const px = b.x, py = b.y;
         b.x += b.vx * dt; b.y += b.vy * dt;
         // стенки спирали (неподвижные в этой системе)
         rho = Math.hypot(b.x, b.y) || 1e-6;
         const phi = Math.atan2(b.y, b.x);
         const g2 = spiralGap(st, rho, phi);
         const er = [b.x / rho, b.y / rho], et = [-er[1], er[0]];
+        // шарик не теряет скорость: после удара летит не медленнее «Скорости шарика»
+        const keep = () => {
+          const v = Math.hypot(b.vx, b.vy);
+          if (v < 1e-6) { b.vx = ey * p.vmin; b.vy = -ex * p.vmin; return; }
+          if (v < p.vmin) { b.vx *= p.vmin / v; b.vy *= p.vmin / v; }
+        };
         const hitWall = (wr, side, q) => {
           const cs = 1 / Math.sqrt(1 + q * q);
           const nx = (er[0] - q * et[0]) * cs * side, ny = (er[1] - q * et[1]) * cs * side;
@@ -1180,14 +1208,15 @@ const Zalip = (() => {
           if (pen <= 0) return;
           b.x += nx * pen; b.y += ny * pen;
           const vn = b.vx * nx + b.vy * ny;
-          if (vn < 0) { b.vx -= 1.35 * vn * nx; b.vy -= 1.35 * vn * ny; }
+          // стенка гасит удар поперёк — шарик скользит вдоль витка, как в рулетке
+          if (vn < 0) { b.vx -= (1 + p.wallBounce) * vn * nx; b.vy -= (1 + p.wallBounce) * vn * ny; }
         };
         if (g2.above - g2.below < 2 * (b.r + st.half)) {
-          const mid = (Math.max(0, g2.below) + g2.above) / 2;
-          b.x = er[0] * mid; b.y = er[1] * mid;
+          // тупик (сужение у конца спирали): разворачиваемся назад
+          b.x = px; b.y = py; b.vx = -b.vx; b.vy = -b.vy;
         } else {
-          if (g2.below >= 0) hitWall(g2.below, 1, st.b / g2.below);
-          hitWall(g2.above, -1, g2.above >= st.rim - 1e-9 ? 0 : st.b / g2.above);
+          if (g2.below >= 0) hitWall(g2.below, 1, g2.qb);
+          hitWall(g2.above, -1, g2.qa);
         }
         // плитки: твёрдые. Удар снимает «жизнь» у всех плиток, в которые шарик врезался, и он отлетает назад
         const reach = b.r + st.c * 0.47, span = Math.ceil(reach / st.c);
@@ -1212,9 +1241,10 @@ const Zalip = (() => {
           const al = Math.hypot(ax, ay) || 1, nx = ax / al, ny = ay / al;
           b.x += nx * pushN; b.y += ny * pushN;
           const vn = b.vx * nx + b.vy * ny;
-          if (vn < 0) { b.vx -= (1 + p.bounce) * vn * nx; b.vy -= (1 + p.bounce) * vn * ny; }
+          if (vn < 0) { b.vx -= (1 + p.bounce) * vn * nx; b.vy -= (1 + p.bounce) * vn * ny; keep(); }
         }
         for (const [T, nx, ny] of hits) {
+          if (T.hp <= 0) continue;   // уже откололась от соседнего удара
           T.hp--; st.hits++;
           const [tx, ty] = toWorld(T.x, T.y);
           const col = ringColor(p, T.ch / 4, st.turns, st.t);
@@ -1225,7 +1255,28 @@ const Zalip = (() => {
             st.parts.push({ x: tx, y: ty, vx: -wnx * 0.6 + Math.cos(a) * sp, vy: -wny * 0.6 + Math.sin(a) * sp,
               life: 1, ttl: 0.5 + rnd() * 0.7, s: st.c * (0.15 + rnd() * 0.2), c: col });
           }
-          if (!T.hp) st.left--;
+          if (!T.hp) { st.left--; st.charge--; }
+          // удар крошит и соседние плитки — край откалывается кусками
+          const cr = p.chunk * st.c * 1.05;
+          if (cr > 0) {
+            const sp = Math.ceil(cr / st.c), cx = Math.floor(T.x / st.c), cy = Math.floor(T.y / st.c);
+            for (let i = -sp; i <= sp; i++) for (let j = -sp; j <= sp; j++) {
+              const arr = st.grid.get((cx + i) * 4096 + cy + j);
+              if (!arr) continue;
+              for (const id of arr) {
+                const U = st.tiles[id];
+                if (!U.hp || U === T || Math.hypot(U.x - T.x, U.y - T.y) > cr) continue;
+                U.hp--;
+                if (!U.hp) st.left--;
+                const [ux, uy] = toWorld(U.x, U.y), cu = ringColor(p, U.ch / 4, st.turns, st.t);
+                for (let q = 0; q < 3; q++) {
+                  const a = rnd() * TAU, v = 0.1 + rnd() * 0.4;
+                  st.parts.push({ x: ux, y: uy, vx: ux * 0.3 + Math.cos(a) * v, vy: uy * 0.3 + Math.sin(a) * v,
+                    life: 1, ttl: 0.6 + rnd() * 0.8, s: st.c * (0.12 + rnd() * 0.18), c: cu });
+                }
+              }
+            }
+          }
         }
         if (hits.length && st.t - st.lastSnd > 0.05) { st.lastSnd = st.t; ev.push({ t: st.t, kind: "bounce", i: st.hits }); }
         if (st.parts.length > 1500) st.parts.splice(0, st.parts.length - 1500);
@@ -1270,22 +1321,21 @@ const Zalip = (() => {
         ctx.strokeStyle = p.wallColor; ctx.lineWidth = p.wall; ctx.lineCap = "round"; ctx.lineJoin = "round";
         ctx.shadowColor = p.wallColor; ctx.shadowBlur = Math.max(4, s * 0.02);
         ctx.beginPath();
-        const end = st.turns * TAU;
+        const end = st.turns * TAU + st.tailA;   // хвост наружу, как в оригинальных роликах
         for (let a = 0; a <= end + 1e-9; a += 0.035) {
-          const rr = st.r0 + st.b * Math.min(a, end);
+          const e = a - st.turns * TAU, rr = e > 0 ? st.rim + e * (st.b + e * st.tailC) : st.r0 + st.b * a;
           if (a === 0) ctx.moveTo(rr * Math.cos(a), rr * Math.sin(a)); else ctx.lineTo(rr * Math.cos(a), rr * Math.sin(a));
         }
         ctx.stroke();
-        ctx.beginPath(); ctx.arc(0, 0, st.rim, 0, TAU); ctx.stroke();
         ctx.shadowBlur = 0;
         // кристалл
         if (st.gemOn) {
           const gm = st.gem;
-          ctx.rotate(-st.rot);
+          ctx.rotate(-st.rot + Math.sin(st.t * 1.3) * 0.5);   // кристалл покачивается и переливается
           const pts = [[0, -gm], [gm * 0.85, -gm * 0.25], [0, gm], [-gm * 0.85, -gm * 0.25]];
-          ctx.fillStyle = "#2F7FD8";
+          ctx.fillStyle = hsl(210 + st.t * 40, 75, 55);
           ctx.beginPath(); ctx.moveTo(...pts[3]); ctx.lineTo(...pts[1]); ctx.lineTo(...pts[2]); ctx.closePath(); ctx.fill();
-          ctx.fillStyle = "#3FD08A";
+          ctx.fillStyle = hsl(150 + st.t * 40, 75, 55);
           ctx.beginPath(); ctx.moveTo(...pts[3]); ctx.lineTo(...pts[0]); ctx.lineTo(...pts[1]); ctx.closePath(); ctx.fill();
           ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 0.006;
           ctx.beginPath(); ctx.moveTo(...pts[0]); ctx.lineTo(...pts[1]); ctx.lineTo(...pts[2]); ctx.lineTo(...pts[3]); ctx.closePath();
@@ -1347,7 +1397,8 @@ const Zalip = (() => {
     if (mode === "rings") o.inner = Math.min(o.inner, o.outer - 0.2);
     if (mode === "spiral") {   // чтобы раунд не растягивался на минуты
       o.cells = Math.min(o.cells, 3); o.turns = Math.min(o.turns, 5); o.ballFrac = Math.max(o.ballFrac, 0.26);
-      o.drive = Math.max(o.drive, 6); o.bounce = Math.min(o.bounce, 0.4); o.hp = 1;
+      o.drive = Math.max(o.drive, 12); o.power = Math.max(o.power, 30); o.gravity = Math.max(o.gravity, 3);
+      o.vmin = Math.max(o.vmin, 2.4); o.chunk = 1; o.hp = 1;
     }
     return o;
   }
