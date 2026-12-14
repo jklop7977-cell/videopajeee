@@ -1,3 +1,4 @@
 yt-dlp[default]
 imageio-ffmpeg>=0.5
 pywebview>=5.0
+anthropic>=2.21

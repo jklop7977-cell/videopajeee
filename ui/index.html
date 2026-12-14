@@ -174,6 +174,14 @@
             <div class="field"><label class="field-label" for="mon-sec">Длина момента</label><div class="unit"><input id="mon-sec" class="num" data-k="mon_seconds"><span>сек</span></div></div>
             <div class="field"><label class="field-label" for="mon-parts">Моментов из куска</label><input id="mon-parts" class="num" style="width:100%" data-k="mon_parts"></div>
           </div>
+          <div class="field"><span class="field-label">Как оформлять ролики</span>
+            <div class="seg small block">
+              <button data-seg="mon_layout" data-v="same">Как в нарезке</button>
+              <button data-seg="mon_layout" data-v="cam">Вебка + геймплей</button>
+              <button data-seg="mon_layout" data-v="filler">Со сдвг-видео</button>
+            </div>
+            <span class="hint">«Вебка + геймплей»: вебку каждому стримеру можно указать кнопкой с камерой, иначе берётся область из «Раскладки».</span></div>
+          <label class="switch-row"><span>Подпись от ИИ на стыке<br><span class="hint">белая + жёлтая строка по речи и чату, как у клип-каналов. Ключ — в «Надписях»</span></span><input type="checkbox" class="switch" data-k="mon_ai"></label>
         </div>
         <div class="grid2">
           <div class="field"><label class="field-label" for="mon-chunk">Разбирать каждые</label><div class="unit"><input id="mon-chunk" class="num" data-k="mon_chunk_min"><span>мин</span></div></div>

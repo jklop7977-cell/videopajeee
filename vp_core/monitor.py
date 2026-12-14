@@ -80,9 +80,14 @@ class Streamer:
         self.saved = 0
         self.fails = 0
         self.retry_at = 0.0
+        self.cam = None           # где вебка в кадре [x, y, ш, в] (доли) — для раскладки «вебка + геймплей»
+        self.last_frame = ""      # свежий кусок записи — из него берём кадр для выбора вебки
 
     def to_json(self):
-        return {"id": self.id, "kind": self.kind, "key": self.key, "name": self.name, "enabled": self.enabled}
+        d = {"id": self.id, "kind": self.kind, "key": self.key, "name": self.name, "enabled": self.enabled}
+        if self.cam:
+            d["cam"] = self.cam
+        return d
 
     def view(self, chat_n=0):
         return {"id": self.id, "kind": self.kind, "key": self.key, "name": self.name, "enabled": self.enabled,
@@ -91,7 +96,7 @@ class Streamer:
                 "liveFor": fmt_time(int(time.time() - self.live_since)) if self.live_since and self.status in (LIVE, RECORDING, WAITING) else "",
                 "recFor": fmt_time(int(time.time() - self.rec_started)) if self.status == RECORDING and self.rec_started else "",
                 "recMb": round(self.rec_bytes / 1048576), "chunks": self.chunks, "clips": self.clips,
-                "saved": self.saved, "chat": chat_n,
+                "saved": self.saved, "chat": chat_n, "cam": self.cam,
                 "url": f"https://twitch.tv/{self.key}" if self.kind == "twitch" else self.key}
 
 
@@ -325,6 +330,9 @@ class Monitor:
             for d in data:
                 st = Streamer(d["kind"], d["key"], d.get("name") or d["key"], bool(d.get("enabled", True)))
                 st.status = CHECKING if st.enabled else OFFLINE
+                cam = d.get("cam")
+                if isinstance(cam, list) and len(cam) == 4:
+                    st.cam = [float(v) for v in cam]
                 self.streamers.append(st)
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -666,6 +674,7 @@ class Monitor:
                 pass
             return
         st.chunks += 1
+        st.last_frame = path
         m = _SEG_NAME.search(os.path.basename(path))
         t0 = time.mktime(time.strptime(m.group(1), "%Y-%m-%d_%H-%M-%S")) if m else os.path.getmtime(path) - dur
         if s.mon_mode == "save":
@@ -691,6 +700,18 @@ class Monitor:
         js.skip_start = js.skip_end = 0.0
         js.tt_auto = bool(s.mon_upload)
         js.output_dir = os.path.join(s.output_dir, "Стримеры", safe_dir(st.name))
+        js.ctx_streamer, js.ctx_game, js.ctx_title = st.name, st.game, st.title
+        if s.mon_layout in ("cam", "filler"):
+            js.layout = s.mon_layout
+        if st.cam:
+            js.cam_rect = list(st.cam)
+        if s.mon_ai:
+            js.hook_enabled = js.ai_hook = True
+            js.hook_style = "outline"
+            js.hook_duration = 0
+            js.hook_size = max(int(js.hook_size), 88)
+            if js.layout == "cam" or js.filler_enabled:
+                js.hook_position = "seam"
         job = self.add_job(path, js, f"{st.name} {time.strftime('%d.%m %H-%M', time.localtime(t0))}")
         self.jobs.append((st, job, path, chat_path))
         self.log(f"[стримеры] {st.name}: кусок {fmt_time(dur)} ушёл на поиск моментов"

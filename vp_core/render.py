@@ -198,9 +198,26 @@ def main_height(s: Settings, W: int, H: int, src_aspect: float | None = None) ->
     return even(max(H * 0.2, min(H * 0.8, W / a)))
 
 
+def cam_rect(s: Settings):
+    """Область вебки в исходном кадре (доли 0..1), с защитой от кривых значений."""
+    try:
+        x, y, w, h = (float(v) for v in (s.cam_rect or [])[:4])
+    except (TypeError, ValueError):
+        x, y, w, h = 0.0, 0.0, 0.26, 0.34
+    w = max(0.05, min(1.0, w))
+    h = max(0.05, min(1.0, h))
+    x = max(0.0, min(1.0 - w, x))
+    y = max(0.0, min(1.0 - h, y))
+    return x, y, w, h
+
+
 def frame_layout(s: Settings, with_filler: bool, src_aspect: float | None = None):
     """(W, H, main_top, main_h, seam, fill_h) — где в кадре основное видео."""
     W, H = even(s.out_width), even(s.out_height)
+    if s.layout == "cam":
+        # вебка сверху, геймплей снизу: «основное» для надписей — геймплей, стык — между ними
+        cam_h = even(H * max(20, min(60, int(s.cam_ratio))) / 100.0)
+        return W, H, cam_h, H - cam_h, cam_h, cam_h
     if with_filler:
         main_h = main_height(s, W, H, src_aspect)
         fill_h = H - main_h
@@ -358,7 +375,17 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
         fl.append(f"[0:v]setpts=PTS-STARTPTS+({terms})/TB,tpad=stop_mode=clone:stop_duration={total_pause + 1:.3f}[mainsrc]")
         main_v = "[mainsrc]"
 
-    if filler:
+    if s.layout == "cam":
+        _W, _H, game_top, game_h, cam_h, _c = frame_layout(s, False, src_aspect)
+        x, y, w, h = cam_rect(s)
+        fl.append(f"{main_v}split=2[camsrc][gamesrc]")
+        fl.append(
+            f"[camsrc]crop=iw*{w:.4f}:ih*{h:.4f}:iw*{x:.4f}:ih*{y:.4f},"
+            f"scale={W}:{cam_h}:force_original_aspect_ratio=increase,crop={W}:{cam_h},setsar=1,fps={fps}[camv]")
+        fl.append(_fit_chain("[gamesrc]", W, game_h, s.main_fit, fps, "gamev"))
+        fl.append("[camv][gamev]vstack=inputs=2:shortest=1[base]")
+        main_h, main_top, seam = game_h, game_top, cam_h
+    elif filler:
         fpath, foff = filler
         args += ["-stream_loop", "-1", "-ss", f"{foff:.3f}", "-t", L, "-i", fpath]
         fidx = idx

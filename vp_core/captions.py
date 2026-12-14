@@ -81,7 +81,7 @@ def _fill(template: str, title: str, part: int, total: int) -> str:
 
 
 def build_ass(s: Settings, layout: Layout, words, clip_len: float, banner_windows,
-              title: str, part: int, total: int) -> str | None:
+              title: str, part: int, total: int, hook_lines=None) -> str | None:
     """Готовый .ass для одного отрывка или None, если рисовать нечего."""
     W, H = layout.W, layout.H
     k = W / 1080.0
@@ -147,15 +147,36 @@ def build_ass(s: Settings, layout: Layout, words, clip_len: float, banner_window
                     events.append((pa, pb, "Sub", text))
 
     # ------------------------------------------------ заголовок в начале
-    if s.hook_enabled and s.hook_text.strip():
-        size = int(s.hook_size * k)
-        styles.append(
-            f"Style: Hook,{s.sub_font},{size},{ass_color(s.hook_color)},&H000000FF,{ass_color(s.hook_bg_color)},"
-            f"&H00000000,0,0,0,0,100,100,0,0,3,{max(6, int(size * 0.28))},0,5,90,90,0,1")
+    hook_parts = []
+    if s.hook_enabled:
+        # «|» в шаблоне — перенос строки (в названии видео «|» остаётся как есть)
+        src = hook_lines if hook_lines is not None else [_fill(t, title, part, total) for t in (s.hook_text or "").split("|")]
+        hook_parts = [t.strip() for t in src if t and t.strip()]
+    if hook_parts:
+        dur = float(s.hook_duration or 0)
+        dur = clip_len if dur <= 0 else min(clip_len, max(0.5, dur))
         x, y = W // 2, layout.y(s.hook_position)
-        txt = _esc(_fill(s.hook_text, title, part, total))
-        dur = min(clip_len, max(0.5, float(s.hook_duration)))
-        events.append((0.0, dur, "Hook", f"{{\\pos({x},{y})\\fad(0,200)\\fscx85\\fscy85\\t(0,120,\\fscx100\\fscy100)}}{txt}"))
+        if s.hook_style == "outline":
+            # как у клип-каналов: жирный шрифт, толстая чёрная обводка, 1-я строка белая, 2-я жёлтая
+            # длинная строка не должна переноситься: уменьшаем шрифт, чтобы самая длинная влезла в ширину
+            longest = max(len(t) for t in hook_parts[:3])
+            size = int(min(s.hook_size * k, (W - 100 * k) / (0.5 * max(1, longest))))
+            font = s.hook_font or s.sub_font
+            styles.append(
+                f"Style: Hook,{font},{size},{ass_color(s.hook_color)},&H000000FF,&H00000000,"
+                f"&H64000000,0,0,0,0,100,100,0,0,1,{max(3, int(size * 0.13))},{max(1, int(size * 0.04))},5,50,50,0,1")
+            lines = [_esc(t.upper()) for t in hook_parts][:3]
+            c2 = ass_color(s.hook_color2)
+            txt = "\\N".join(t if i == 0 else f"{{\\c{c2}}}{t}{{\\r}}" for i, t in enumerate(lines))
+            events.append((0.0, dur, "Hook", f"{{\\pos({x},{y})\\fscx80\\fscy80\\t(0,140,\\fscx100\\fscy100)}}{txt}"))
+        else:
+            size = int(s.hook_size * k)
+            styles.append(
+                f"Style: Hook,{s.sub_font},{size},{ass_color(s.hook_color)},&H000000FF,{ass_color(s.hook_bg_color)},"
+                f"&H00000000,0,0,0,0,100,100,0,0,3,{max(6, int(size * 0.28))},0,5,90,90,0,1")
+            txt = "\\N".join(_esc(t) for t in hook_parts)
+            fade = "\\fad(0,200)" if dur < clip_len else ""
+            events.append((0.0, dur, "Hook", f"{{\\pos({x},{y}){fade}\\fscx85\\fscy85\\t(0,120,\\fscx100\\fscy100)}}{txt}"))
 
     # ------------------------------------------------ свои надписи
     for i, t in enumerate(s.texts or []):

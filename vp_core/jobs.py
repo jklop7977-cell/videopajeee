@@ -90,6 +90,7 @@ class Job:
         self.error = ""
         self.cancel_event = threading.Event()
         self.thread = None
+        self.clip_chat = []  # для хайлайтов стрима: сообщения чата в каждом моменте (для ИИ-подписи)
 
     @property
     def finished(self):
@@ -118,6 +119,10 @@ class Job:
             self.detail = "Открываю стрим…"
             info = st.fetch_info(url)
             self.title = info.get("title") or self.title
+            if not s.ctx_streamer:
+                s.ctx_streamer = info.get("uploader") or info.get("channel") or ""
+            if not s.ctx_title:
+                s.ctx_title = info.get("title") or ""
             dur = float(info.get("duration") or 0) or st.url_duration(info)
             if not self.thumb and info.get("thumbnail"):
                 self.thumb = info["thumbnail"]
@@ -180,6 +185,8 @@ class Job:
             raise RuntimeError("Не нашлось подходящих моментов")
         for i, (a, ln, why) in enumerate(moments, 1):
             log(f"[{self.id}] Момент {i}: {fmt_time(a)}–{fmt_time(a + ln)} ({why})")
+        dl = max(0.0, float(s.stream_chat_delay))
+        self.clip_chat = [[t for x, t in messages if a <= x <= a + ln + dl] for a, ln, _w in moments]
         self.detail = f"Найдено моментов: {len(moments)} ({how})"
 
         # 3) скачать только эти куски
@@ -204,6 +211,30 @@ class Job:
                                        "попробуйте ещё раз или обновите yt-dlp (перезапуск через «Запустить.bat»).")
                 items.append((p, max(0.0, (d - ln) / 2), min(ln, d)))
         return items, temp
+
+    # ------------------------------------------------------------------ ИИ-подпись
+    def _ai_hook(self, i, src, cs, cl, words_by, log):
+        """Две строки подписи от ИИ или None (тогда берётся обычный текст заголовка)."""
+        from .ai_caption import AIError, has_key, make_hook
+
+        s = self.settings
+        if not has_key(s.ai_key):
+            if i == 0:
+                self.warnings.append("Подписи ИИ нет: не задан ключ Anthropic API (Надписи → Ключ)")
+                log(f"[{self.id}] Подпись ИИ: не задан ключ Anthropic API — ролики без подписи")
+            return []
+        self.detail = f"ИИ придумывает подпись {i + 1}"
+        speech = " ".join(w for w, _a, _b in words_in(words_by.get(src, []), cs, cl))
+        chat = self.clip_chat[i] if i < len(self.clip_chat) else []
+        try:
+            l1, l2 = make_hook(s.ai_key, s.ai_name or s.ctx_streamer, s.ctx_title or self.title, s.ctx_game,
+                               speech, chat, s.ai_hint)
+        except AIError as e:
+            self.warnings.append(f"Часть {i + 1:02d}: подпись ИИ не получилась — {e}")
+            log(f"[{self.id}] Подпись ИИ: {e}")
+            return []  # без подписи лучше, чем с названием файла записи
+        log(f"[{self.id}] Подпись {i + 1}: {l1} / {l2}")
+        return [l1, l2]
 
     # ------------------------------------------------------------------ основной ход
     def run(self, log):
@@ -278,7 +309,7 @@ class Job:
             self.clips_total = len(segs)
 
             picker = None
-            if s.filler_enabled:
+            if s.filler_enabled and s.layout != "cam":
                 picker = FillerPicker(s.filler_dir)
                 if not len(picker):
                     raise RuntimeError(
@@ -288,7 +319,9 @@ class Job:
 
             # 3. речь → слова с таймкодами (для субтитров), отдельно для каждого исходного файла
             words_by = {}
-            if s.sub_enabled and any(infos[p]["has_audio"] for p in infos):
+            use_ai = bool(s.hook_enabled and s.ai_hook)
+            need_words = s.sub_enabled or (use_ai and speech_available())
+            if need_words and any(infos[p]["has_audio"] for p in infos):
                 if not speech_available():
                     raise RuntimeError("Модуль распознавания речи не установлен (faster-whisper). "
                                        "Перезапустите через «Запустить.bat» или скачайте свежий SlopMaker.exe")
@@ -335,11 +368,15 @@ class Job:
                 aspect = info["width"] / info["height"] if info.get("width") and info.get("height") else None
                 bns, pauses, out_len = banner_timeline(banners_for_clip(cs, cl, s, i, info["duration"]), cl)
                 ass_rel = None
+                hook_lines = None
+                if use_ai:
+                    hook_lines = self._ai_hook(i, src, cs, cl, words_by, log)
                 if need_ass:
                     W, H, main_top, main_h, seam, _f = frame_layout(s, bool(filler), aspect)
                     words = shift_words(words_in(words_by.get(src, []), cs, cl), pauses)
                     text = build_ass(s, Layout(W, H, main_top, main_h, seam), words, out_len,
-                                     [(ls, ls + ld) for _b, ls, ld, _o in bns], self.title, i + 1, len(segs))
+                                     [(ls, ls + ld) for _b, ls, ld, _o in bns], self.title, i + 1, len(segs),
+                                     hook_lines)
                     if text:
                         ass_rel = f"work/job{self.id}_{i + 1}.ass"
                         with open(os.path.join(app_dir(), ass_rel), "w", encoding="utf-8") as f:

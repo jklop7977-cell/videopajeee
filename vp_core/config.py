@@ -88,6 +88,9 @@ class Settings:
     # или фиксированный 16:9 | 4:3 | 1:1 | 4:5
     main_format: str = "ratio"
     main_fit: str = "crop"      # crop | blur | fit
+    layout: str = "filler"      # filler — основное + сдвг-видео | cam — вебка стримера сверху, геймплей снизу
+    cam_rect: list = field(default_factory=lambda: [0.0, 0.0, 0.26, 0.34])  # где вебка в кадре: x, y, ш, в (доли)
+    cam_ratio: int = 40         # % высоты ролика под вебку
     out_width: int = 1080
     out_height: int = 1920
     fps: int = 30
@@ -156,6 +159,17 @@ class Settings:
     hook_color: str = "#FFFFFF"
     hook_bg_color: str = "#FF2D55"
     hook_position: str = "top"
+    hook_style: str = "box"           # box — текст на плашке | outline — белая и жёлтая строки с чёрной обводкой
+    hook_color2: str = "#FFD400"      # цвет второй строки (стиль outline)
+    hook_font: str = "Montserrat Black"
+    ai_hook: bool = False             # подпись придумывает ИИ по речи, чату и названию эфира
+    ai_key: str = ""                  # ключ Anthropic API (пусто — из ANTHROPIC_API_KEY / ant auth login)
+    ai_name: str = ""                 # как называть стримера в подписях (если пусто — ник канала)
+    ai_hint: str = ""                 # свои пожелания к подписям
+    # контекст для подписи (заполняется программой для каждой задачи)
+    ctx_streamer: str = ""
+    ctx_game: str = ""
+    ctx_title: str = ""
     texts: list = field(default_factory=list)  # свои надписи: {text, start, duration, position, size, color, box}
 
     # --- хайлайты стрима ---
@@ -178,6 +192,8 @@ class Settings:
     mon_poll: int = 60                # проверять, кто в эфире, раз в N секунд
     mon_keep: bool = False            # оставлять записи после нарезки
     mon_upload: bool = False          # выкладывать моменты автоматически (TikTok/YouTube)
+    mon_layout: str = "same"          # same — как в нарезке | cam — вебка + геймплей | filler — со сдвг-видео
+    mon_ai: bool = False              # ИИ-подпись на стыке (белая + жёлтая строка)
 
     # --- генератор залипалок (режим, параметры, настройки выгрузки) ---
     zalip: dict = field(default_factory=dict)

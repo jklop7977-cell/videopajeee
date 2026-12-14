@@ -27,7 +27,7 @@ TIME_FIELDS = {"seg_seconds", "skip_start", "skip_end", "min_tail"}
 _JOB_KEY = {QUEUED: "queued", DONE: "done", FAILED: "failed", CANCELLED: "cancelled"}
 _PHASE = {"download": ("download", "Скачивание"), "probe": ("download", "Анализ"), "speech": ("speech", "Речь"),
           "cut": ("cut", "Нарезка"), "chat": ("download", "Стрим")}
-PRESET_SKIP = {"mon_on", "mon_rights", "tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
+PRESET_SKIP = {"mon_on", "mon_rights", "ai_key", "ctx_streamer", "ctx_game", "ctx_title", "tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
 _UP_KEY = {U_RUNNING: "upload", U_DONE: "done", U_FAILED: "failed", U_CANCELLED: "cancelled", U_WAITING: "wait"}
 
 
@@ -393,7 +393,7 @@ class Api:
         warnings = []
         if not s.output_dir:
             return "Укажите папку для сохранения (справа → Сохранение)", warnings
-        if s.filler_enabled:
+        if s.filler_enabled and s.layout != "cam":
             if not s.filler_dir or not os.path.isdir(s.filler_dir):
                 return "Выберите папку со сдвг-видео (справа → Сдвг-видео) или выключите их", warnings
             if not len(FillerPicker(s.filler_dir)):
@@ -406,6 +406,12 @@ class Api:
                     "(галочка под кнопками режима)"), warnings
         if s.split_mode == "stream" and s.stream_chat_file and not os.path.isfile(s.stream_chat_file):
             return "Файл чата не найден — выберите его заново или уберите", warnings
+        if s.hook_enabled and s.ai_hook:
+            from .ai_caption import available, has_key
+            if not available():
+                return "ИИ-подписи: модуль anthropic не установлен — обновите SlopMaker", warnings
+            if not has_key(s.ai_key):
+                warnings.append("ИИ-подписи: не задан ключ Anthropic API (Надписи → Ключ) — подписей не будет")
         if s.tt_auto and not self._store.enabled():
             warnings.append("Автопубликация включена, но нет включённых аккаунтов TikTok")
         return None, warnings
@@ -674,6 +680,10 @@ class Api:
         if s.mon_mode == "clips":
             chk = copy.deepcopy(s)
             chk.split_mode = "length"
+            if s.mon_layout in ("cam", "filler"):
+                chk.layout = s.mon_layout
+            if s.mon_ai:
+                chk.hook_enabled = chk.ai_hook = True
             err, _w = self._validate(chk)
             if err:
                 return {"ok": False, "error": err}
@@ -693,6 +703,83 @@ class Api:
         for st in self._monitor.streamers:
             st.last_check = 0
         self._monitor._wake.set()
+        return True
+
+    # ------------------------------------------------------------ область вебки
+    @staticmethod
+    def _grab_frame(path, at=None):
+        """Кадр видео как data:image/jpeg (ширина до 960)."""
+        import base64
+
+        from .ffmpeg_utils import ffmpeg_path, popen_kwargs, probe
+
+        if at is None:
+            try:
+                d = probe(path)["duration"]
+            except Exception:  # noqa: BLE001
+                d = 0.0
+            at = min(max(1.0, d * 0.3), 60.0) if d > 2 else 0.0
+        for t in (at, 0.0):
+            try:
+                p = subprocess.run(
+                    [ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", path,
+                     "-frames:v", "1", "-vf", "scale='min(960,iw)':-2", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4",
+                     "pipe:1"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=40, **popen_kwargs())
+            except Exception:  # noqa: BLE001
+                continue
+            if p.stdout[:2] == b"\xff\xd8":
+                return "data:image/jpeg;base64," + base64.b64encode(p.stdout).decode()
+        return ""
+
+    def cam_frame(self, sid=None, path=""):
+        """Кадр, на котором пользователь выделяет вебку: из файла, из записи стримера или превью Twitch."""
+        if path:
+            img = self._grab_frame(path) if os.path.isfile(path) else ""
+            return {"ok": bool(img), "img": img, "error": "" if img else "Не получилось взять кадр из видео"}
+        if sid is None:
+            p = self._dialog("open", "Видео со стрима (чтобы найти вебку)", types=self._types("Видео", VIDEO_EXT))
+            if not p:
+                return {"ok": False, "error": ""}
+            return self.cam_frame(path=p)
+        st = self._monitor.get(sid)
+        if not st:
+            return {"ok": False, "error": "Стример не найден"}
+        files = []
+        for p in [st.last_frame] + ([os.path.join(st.rec_dir, n) for n in os.listdir(st.rec_dir)]
+                                    if st.rec_dir and os.path.isdir(st.rec_dir) else []):
+            if p and p.endswith(".ts") and os.path.isfile(p) and os.path.getsize(p) > 512 * 1024:
+                files.append(p)
+        for p in sorted(set(files), key=os.path.getmtime, reverse=True)[:2]:
+            img = self._grab_frame(p, 1.0)
+            if img:
+                return {"ok": True, "img": img}
+        if st.kind == "twitch":
+            import base64
+            import urllib.request
+
+            url = f"https://static-cdn.jtvnw.net/previews-ttv/live_user_{st.key}-1280x720.jpg?t={int(time.time())}"
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310
+                    final, data = r.geturl(), r.read()
+                if data[:2] == b"\xff\xd8" and "404" not in final:
+                    return {"ok": True, "img": "data:image/jpeg;base64," + base64.b64encode(data).decode()}
+            except Exception:  # noqa: BLE001
+                pass
+        return {"ok": False, "error": "Нет кадра: стример не в эфире и записей нет. Выберите видео с его стрима."}
+
+    def mon_cam(self, sid, rect=None):
+        st = self._monitor.get(sid)
+        if not st:
+            return False
+        if rect:
+            try:
+                st.cam = [round(max(0.0, min(1.0, float(v))), 4) for v in rect][:4]
+            except (TypeError, ValueError):
+                return False
+        else:
+            st.cam = None
+        self._monitor.save()
         return True
 
     def mon_open(self, sid=None):

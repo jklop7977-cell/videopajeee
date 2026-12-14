@@ -44,6 +44,7 @@ const ICON = {
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/>',
+  cam: '<rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3z"/>',
   film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
@@ -128,6 +129,7 @@ function setVal(k, v, rerender = true) {
   if (k === "mon_mode") { renderMonHints(); if (LAST.monitor) { $("#mon-list")._key = null; renderMonitor(LAST.monitor); } }
   scheduleSave();
   if (k === "main_format") updateRatio();
+  if (k === "hook_style" && v === "outline" && (+S.hook_size || 0) < 80) { S.hook_size = 88; fillForm(); fillShowk(); }
   if (rerender) { renderSegs(); renderModeParams(); renderSide(); renderSchedule(); }
 }
 
@@ -165,7 +167,7 @@ document.addEventListener("click", (e) => {
   if (b.dataset.seg === "tt_distribution") renderCaptionExample();
 });
 function showkText(k, v) {
-  if (k === "sub_box_opacity") return v + "%";
+  if (k === "sub_box_opacity" || k === "cam_ratio") return v + "%";
   if (k === "sub_offset") return (v > 0 ? "+" : "") + v + "%";
   if (k === "stream_chat_delay") return v + " с";
   return String(v);
@@ -223,13 +225,15 @@ function mainPct() {
 }
 function renderPhone() {
   const ph = $("#phone");
-  const ratio = mainPct();
-  const filler = !!S.filler_enabled;
-  const mainFirst = S.main_position !== "bottom";
+  const cam = S.layout === "cam";
+  const ratio = cam ? 100 - (Number(S.cam_ratio) || 40) : mainPct();
+  const filler = cam || !!S.filler_enabled;
+  const mainFirst = cam ? false : S.main_position !== "bottom";
   const fitCls = S.main_fit === "crop" ? "" : S.main_fit;
   const inner = S.main_fit === "crop" ? "" : '<div class="inner"></div>';
-  const mainZone = `<div class="zone main ${fitCls}" style="flex: ${filler ? ratio : 100} 1 0">${inner}<span>Основное видео</span></div>`;
-  const fillZone = filler ? `<div class="zone filler" style="flex: ${100 - ratio} 1 0"><span>Сдвг-видео</span></div>` : "";
+  const mainZone = `<div class="zone main ${fitCls}" style="flex: ${filler ? ratio : 100} 1 0">${inner}<span>${cam ? "Геймплей" : "Основное видео"}</span></div>`;
+  const fillZone = !filler ? "" : cam ? `<div class="zone cam" style="flex: ${100 - ratio} 1 0"><span>Вебка стримера</span></div>`
+    : `<div class="zone filler" style="flex: ${100 - ratio} 1 0"><span>Сдвг-видео</span></div>`;
   // баннеры
   const H = 100, mainTop = filler && !mainFirst ? 100 - ratio : 0, mainH = filler ? ratio : 100;
   const seam = filler ? (mainFirst ? ratio : 100 - ratio) : 50;
@@ -269,15 +273,23 @@ function renderPhone() {
     extra += `<div class="cap" style="top:${yFor(S.sub_position, S.sub_offset)}%;font-family:'${esc(S.sub_font)}',sans-serif;font-size:${size}px;color:${esc(S.sub_color)};${boxCss}">${words}</div>`;
   }
   if (S.hook_enabled) {
-    const txt = String(S.hook_text || "").replace("{title}", "Название видео").replace("{part}", "1").replace("{total}", "5");
-    extra += `<div class="hook" style="top:${yFor(S.hook_position)}%;font-family:'${esc(S.sub_font)}',sans-serif;font-size:${Math.max(5, S.hook_size * k)}px;color:${esc(S.hook_color)};background:${esc(S.hook_bg_color)}">${esc(txt)}</div>`;
+    const src = S.ai_hook ? "ЭВЕЛОН С ВХ УГАРАЕТ|НАД СИМПЛОМ" : String(S.hook_text || "");
+    const lines = src.split("|").map((t) => t.replace("{title}", "Название видео").replace("{part}", "1").replace("{total}", "5").trim()).filter(Boolean);
+    if (S.hook_style === "outline") {
+      const longest = Math.max(1, ...lines.slice(0, 3).map((t) => t.length));
+      const sz = Math.max(4, Math.min(S.hook_size, 980 / (0.5 * longest)) * k);
+      const html = lines.slice(0, 3).map((t, i) => `<div style="color:${esc(i ? S.hook_color2 : S.hook_color)}">${esc(t.toUpperCase())}</div>`).join("");
+      extra += `<div class="hook outline" style="top:${yFor(S.hook_position)}%;font-family:'${esc(S.hook_font || S.sub_font)}',sans-serif;font-size:${sz}px;-webkit-text-stroke:${Math.max(1, sz * 0.26)}px #000">${html}</div>`;
+    } else {
+      extra += `<div class="hook" style="top:${yFor(S.hook_position)}%;font-family:'${esc(S.sub_font)}',sans-serif;font-size:${Math.max(5, S.hook_size * k)}px;color:${esc(S.hook_color)};background:${esc(S.hook_bg_color)}">${lines.map(esc).join("<br>")}</div>`;
+    }
   }
   ph.innerHTML = (mainFirst ? mainZone + fillZone : fillZone + mainZone) + bns + extra;
   $("#frame-size").textContent = `${S.out_width} × ${S.out_height}`;
   $("#frame-facts").innerHTML = [
-    ["Формат", filler ? (S.main_format && S.main_format !== "ratio" ? `${FORMAT_LABEL[S.main_format]} · ${ratio} / ${100 - ratio}` : `${ratio} / ${100 - ratio}`) : "100% основное"],
+    ["Формат", cam ? `Вебка ${100 - ratio} / игра ${ratio}` : filler ? (S.main_format && S.main_format !== "ratio" ? `${FORMAT_LABEL[S.main_format]} · ${ratio} / ${100 - ratio}` : `${ratio} / ${100 - ratio}`) : "100% основное"],
     ["Вписать", FIT[S.main_fit] || ""],
-    ["Основное", filler ? (mainFirst ? "Сверху" : "Снизу") : "На весь кадр"],
+    ["Основное", cam ? "Геймплей снизу" : filler ? (mainFirst ? "Сверху" : "Снизу") : "На весь кадр"],
     ["Баннеры", (S.banners || []).length ? `${S.banners.length} шт.` : "нет"],
   ].map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("");
 }
@@ -308,8 +320,8 @@ function renderSide() {
     ["cut", "Нарезка", S.split_mode === "ranges" || !(+S.skip_start || +S.skip_end) ? modeSummary() : `${modeSummary()} · пропуск ${fmtTime(+S.skip_start || 0)} / ${fmtTime(+S.skip_end || 0)}`],
     ["subs", "Субтитры", !S.sub_enabled ? "Выключены" : !SPEECH ? "Нет модуля распознавания речи" :
       `${S.sub_font} · ${S.sub_words} сл. · модель ${S.sub_model}${S.sub_translate ? " · перевод на англ." : ""}`],
-    ["texts", "Надписи", [S.hook_enabled ? "заголовок в начале" : "", (S.texts || []).length ? `${S.texts.length} своих` : ""].filter(Boolean).join(" · ") || "Нет надписей"],
-    ["filler", "Сдвг-видео", fillerTxt],
+    ["texts", "Надписи", [S.hook_enabled ? (S.ai_hook ? "подпись от ИИ" : "заголовок") : "", (S.texts || []).length ? `${S.texts.length} своих` : ""].filter(Boolean).join(" · ") || "Нет надписей"],
+    ["filler", "Раскладка", S.layout === "cam" ? `Вебка сверху ${S.cam_ratio}% · геймплей снизу` : "Сдвг-видео: " + fillerTxt],
     ["banners", "Баннеры", (S.banners || []).length ? `${S.banners.length} шт. · ${bmode}` : "Нет баннеров"],
     ["publish", "Публикация", accOn ? `${[ACCOUNTS.filter((a) => a.enabled && !isYT(a)).length ? ACCOUNTS.filter((a) => a.enabled && !isYT(a)).length + " TikTok" : "", ACCOUNTS.filter((a) => a.enabled && isYT(a)).length ? ACCOUNTS.filter((a) => a.enabled && isYT(a)).length + " YouTube" : ""].filter(Boolean).join(" + ")} · ${S.tt_auto ? "авто" : "вручную"} · ${S.tt_distribution === "all" ? "во все" : "по очереди"} · ${S.tt_schedule === "slots" ? "в " + S.tt_slots : "пауза " + S.tt_interval + " мин"}` : "Аккаунты не подключены"],
     ["quality", "Качество", `${S.out_width}p · ${QUALITY[S.crf] || "CRF " + S.crf} · ${S.fps} кадров · до ${S.max_height}p с YouTube`],
@@ -317,6 +329,9 @@ function renderSide() {
   ];
   $("#rows").innerHTML = rows.map(([id, k, v]) =>
     `<button class="row" data-drawer="${id}"><span><span class="row-k">${k}</span><span class="row-v">${esc(v)}</span></span><span class="row-a">${id === "publish" ? "Открыть" : "Изменить"}</span></button>`).join("");
+  if ($("#lay-filler")) { $("#lay-filler").hidden = S.layout === "cam"; $("#lay-cam").hidden = S.layout !== "cam"; }
+  if ($("#ai-box")) $("#ai-box").hidden = !S.ai_hook;
+  if ($("#hook-outline")) { $("#hook-outline").hidden = S.hook_style !== "outline"; $("#hook-box").hidden = S.hook_style === "outline"; }
   if (!$("#filler-count")) return;
   $("#filler-count").textContent = !S.filler_dir ? "Папка не выбрана" : FILLERS < 0 ? "Такой папки нет" : `Найдено видео: ${FILLERS}${FILLERS === 0 ? " — добавьте туда ролики" : ""}`;
 }
@@ -344,7 +359,20 @@ const DRAWERS = {
     <div class="field inline"><label class="field-label" for="d-tail">Хвост короче — приклеить к прошлому, сек</label><input id="d-tail" class="num" data-k="min_tail"></div>
     <label class="check"><input type="checkbox" data-k="both_spread"><span>N × X: брать отрывки по всему видео, а не подряд</span></label>
     <p class="note">Время можно писать как <b>90</b> или <b>1:30</b>. Пропуск начала и конца не действует в режиме «Свои моменты».</p>`],
-  filler: ["Сдвг-видео", () => `
+  filler: ["Раскладка", () => `
+    <div class="field"><span class="field-label">Что в кадре</span>
+      <div class="seg block small"><button data-seg="layout" data-v="filler">Видео + сдвг-видео</button><button data-seg="layout" data-v="cam">Вебка + геймплей</button></div></div>
+    <div id="lay-cam" class="lay" hidden>
+      <div class="field"><span class="field-label">Где вебка на стриме</span>
+        <div class="seg block small">${CAM_PRESETS.map(([n, r]) => `<button data-campreset="${r.join(",")}">${n}</button>`).join("")}</div>
+        <button class="btn ghost wide" id="btn-cam-pick" style="margin-top:8px">${icon("cam", 14)} Выделить вебку на кадре из видео…</button>
+        <span class="hint" id="cam-hint"></span></div>
+      <div class="field"><span class="field-label">Высота вебки</span><div class="range-row"><input type="range" min="25" max="55" data-k="cam_ratio" data-live aria-label="Высота вебки"><b data-showk="cam_ratio"></b></div></div>
+      <div class="field"><span class="field-label">Как вписать геймплей</span>
+        <div class="seg block small"><button data-seg="main_fit" data-v="crop">Обрезать</button><button data-seg="main_fit" data-v="blur">Размытый фон</button><button data-seg="main_fit" data-v="fit">Полосы</button></div></div>
+      <p class="note">Сверху — вебка стримера крупно, снизу — игра. Подпись удобно ставить на стык (Надписи → Где → Стык). Для слежки за стримерами вебку можно задать каждому отдельно — кнопка с камерой у стримера.</p>
+    </div>
+    <div id="lay-filler" class="lay">
     <label class="switch-row"><span>Добавлять сдвг-видео</span><input type="checkbox" class="switch" data-k="filler_enabled" data-live></label>
     <div class="field"><label class="field-label" for="d-fdir">Папка с роликами</label>
       <div class="pick"><input id="d-fdir" data-k="filler_dir" spellcheck="false"><button class="btn ghost small" data-pick="filler_dir">Обзор</button><button class="btn ghost small" data-open="filler_dir">Открыть</button></div>
@@ -358,7 +386,8 @@ const DRAWERS = {
       <div class="range-row"><input type="range" min="30" max="70" step="1" data-k="main_ratio" data-live aria-label="Доля экрана"><b id="ratio-v"></b></div></div>
     <div class="field"><span class="field-label">Как вписать основное видео</span>
       <div class="seg block small"><button data-seg="main_fit" data-v="crop">Обрезать</button><button data-seg="main_fit" data-v="blur">Размытый фон</button><button data-seg="main_fit" data-v="fit">Полосы</button></div></div>
-    <p class="note">Ролики берутся из папки случайно, подряд не повторяются, со случайного места и без звука. Короткие зацикливаются. Подпапки тоже читаются.</p>`],
+    <p class="note">Ролики берутся из папки случайно, подряд не повторяются, со случайного места и без звука. Короткие зацикливаются. Подпапки тоже читаются.</p>
+    </div>`],
   banners: ["Баннеры", () => `
     <div class="field"><span class="field-label">Таймкоды баннеров</span>
       <div class="seg block small"><button data-seg="banner_mode" data-v="clip">В каждом ролике</button><button data-seg="banner_mode" data-v="source">По исходнику</button></div>
@@ -410,16 +439,31 @@ const DRAWERS = {
     <label class="check"><input type="checkbox" data-k="sub_hide_on_banner"><span>Прятать субтитры, пока идёт реклама</span></label>
     <p class="note">Речь распознаётся на этом компьютере, без интернета. Модель скачивается один раз. «small» хорошо понимает русский; первая нарезка видео длиной в час может занять 10–20 минут, повторная — мгновенно.</p>`],
   texts: ["Надписи", () => `
-    <label class="switch-row"><span>Заголовок в начале ролика</span><input type="checkbox" class="switch" data-k="hook_enabled" data-live></label>
-    <div class="field"><label class="field-label" for="d-hook">Текст заголовка</label><input id="d-hook" data-k="hook_text" data-live spellcheck="false">
-      <span class="hint">{title} — название видео · {part} — номер части · {total} — всего частей</span></div>
+    <label class="switch-row"><span>Заголовок / подпись ролика</span><input type="checkbox" class="switch" data-k="hook_enabled" data-live></label>
+    <div class="field"><span class="field-label">Стиль</span>
+      <div class="seg block small"><button data-seg="hook_style" data-v="outline">Белый + жёлтый, обводка</button><button data-seg="hook_style" data-v="box">На плашке</button></div></div>
+    <label class="switch-row"><span>Придумывать подпись ИИ<br><span class="hint">по речи, чату и названию стрима: «ЭВЕЛОН С ВХ УГАРАЕТ / НАД СИМПЛОМ»</span></span><input type="checkbox" class="switch" data-k="ai_hook" data-live></label>
+    <div id="ai-box" class="ai-box" hidden>
+      <div class="field"><label class="field-label" for="d-aikey">Ключ Anthropic API</label><input id="d-aikey" type="password" data-k="ai_key" spellcheck="false" autocomplete="off" placeholder="sk-ant-…">
+        <span class="hint">Ключ создаётся на console.anthropic.com → API Keys. Запросы платные, но одна подпись стоит копейки. Без ключа ролики делаются без подписи.</span></div>
+      <div class="grid2">
+        <div class="field"><label class="field-label" for="d-ainame">Как звать стримера</label><input id="d-ainame" data-k="ai_name" spellcheck="false" placeholder="Эвелон"></div>
+        <div class="field"><label class="field-label" for="d-aihint">Пожелания</label><input id="d-aihint" data-k="ai_hint" spellcheck="false" placeholder="больше иронии"></div>
+      </div>
+      <span class="hint">Имя можно не писать — у стримеров со слежки оно берётся из списка, у ссылок — из канала.</span>
+    </div>
+    <div class="field"><label class="field-label" for="d-hook">Текст (если ИИ выключен)</label><input id="d-hook" data-k="hook_text" data-live spellcheck="false">
+      <span class="hint">{title} — название видео · {part} — номер части · {total} — всего частей · <b>|</b> — новая строка (вторая — жёлтая)</span></div>
     <div class="grid2">
-      <div class="field"><label class="field-label" for="d-hookd">Сколько секунд</label><input id="d-hookd" class="num" style="width:100%" data-k="hook_duration"></div>
+      <div class="field"><label class="field-label" for="d-hookd">Сколько секунд (0 — весь ролик)</label><input id="d-hookd" class="num" style="width:100%" data-k="hook_duration"></div>
       <div class="field"><span class="field-label">Размер</span><div class="range-row"><input type="range" min="30" max="120" data-k="hook_size" data-live aria-label="Размер заголовка"><b data-showk="hook_size"></b></div></div>
     </div>
+    <div id="hook-outline" class="field"><span class="field-label">Шрифт подписи</span>
+      <select data-k="hook_font" data-live>${FONTS.map((f) => `<option value="${esc(f.family)}" style="font-family:'${esc(f.family)}'">${esc(f.family)}</option>`).join("")}</select></div>
     <div class="colors">
       <div class="field"><span class="field-label">Текст</span><input type="color" class="color" data-k="hook_color" data-live></div>
-      <div class="field"><span class="field-label">Плашка</span><input type="color" class="color" data-k="hook_bg_color" data-live></div>
+      <div class="field"><span class="field-label">2-я строка</span><input type="color" class="color" data-k="hook_color2" data-live></div>
+      <div class="field" id="hook-box"><span class="field-label">Плашка</span><input type="color" class="color" data-k="hook_bg_color" data-live></div>
     </div>
     <div class="field"><span class="field-label">Где</span>
       <div class="seg block small"><button data-seg="hook_position" data-v="top">Верх</button><button data-seg="hook_position" data-v="center">Центр</button><button data-seg="hook_position" data-v="seam">Стык</button><button data-seg="hook_position" data-v="bottom">Низ</button></div></div>
@@ -434,6 +478,97 @@ const DRAWERS = {
     <label class="switch-row"><span>Хранить скачанные оригиналы (папка «_исходники»)</span><input type="checkbox" class="switch" data-k="keep_source"></label>
     <p class="note">Для каждого видео создаётся своя папка: «Название / Название - часть 01.mp4». 2–3 видео одновременно обычно оптимально.</p>`],
 };
+const CAM_PRESETS = [["Слева вверху", [0, 0, 0.26, 0.34]], ["Справа вверху", [0.74, 0, 0.26, 0.34]], ["Слева внизу", [0, 0.66, 0.26, 0.34]], ["Справа внизу", [0.74, 0.66, 0.26, 0.34]]];
+function sameRect(a, b) { return a && b && a.length === 4 && a.every((v, i) => Math.abs(v - b[i]) < 0.002); }
+function camHint() {
+  const h = $("#cam-hint");
+  if (!h) return;
+  const r = S.cam_rect || [];
+  const p = CAM_PRESETS.find(([, x]) => sameRect(x, r));
+  h.textContent = p ? `Сейчас: ${p[0].toLowerCase()}` : `Своя область: ${Math.round(r[2] * 100)}% × ${Math.round(r[3] * 100)}% кадра`;
+  for (const b of $$("[data-campreset]")) b.classList.toggle("on", sameRect(b.dataset.campreset.split(",").map(Number), r));
+}
+// превью ролика в окне выбора: вебка сверху (как в монтаже — обрезка по центру), игра снизу
+function camPreview(cv, img, r, camPct) {
+  const W = cv.width, H = cv.height, ch = Math.round(H * camPct / 100);
+  const g = cv.getContext("2d");
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+  const fill = (sx, sy, sw, sh, dy, dh) => {
+    const k = Math.max(W / sw, dh / sh), cw = W / k, chh = dh / k;
+    g.drawImage(img, sx + (sw - cw) / 2, sy + (sh - chh) / 2, cw, chh, 0, dy, W, dh);
+  };
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+  fill(r[0] * iw, r[1] * ih, r[2] * iw, r[3] * ih, 0, ch);
+  fill(0, 0, iw, ih, ch, H - ch);
+}
+async function camModal(sid = null) {
+  const st = sid == null ? null : (LAST.monitor.streamers || []).find((x) => x.id === sid) || {};
+  toast("Беру кадр…");
+  const r = await api("cam_frame", sid);
+  if (!r.ok) { if (r.error) toast(r.error, true); else $("#toast").hidden = true; return; }
+  $("#toast").hidden = true;
+  let rect = [...((st ? st.cam : S.cam_rect) || S.cam_rect || CAM_PRESETS[0][1])];
+  const pct = Number(S.cam_ratio) || 40;
+  modal(st ? `Где вебка у ${st.name}` : "Где вебка на стриме", `
+    <div class="cam-wrap">
+      <div class="cam-pick" id="cam-pick"><img id="cam-img" src="${r.img}" alt="Кадр стрима" draggable="false"><div class="cam-rect" id="cam-rect"><i></i></div></div>
+      <canvas id="cam-prev" width="135" height="240" aria-label="Как будет выглядеть ролик"></canvas>
+    </div>
+    <div class="seg block small">${CAM_PRESETS.map(([n, x]) => `<button data-camset="${x.join(",")}">${n}</button>`).join("")}</div>
+    <p class="note">Обведите мышью лицо стримера вместе с рамкой вебки. Рамку можно двигать, а за правый нижний угол — менять размер. Справа — как получится ролик.</p>`,
+    [{ text: "Отмена" },
+      ...(st && st.cam ? [{ text: "Как в общих настройках", on: () => api("mon_cam", sid, null).then(poll) }] : []),
+      { text: "Сохранить", cls: "accent", on: () => {
+        const v = rect.map((x) => Math.round(x * 10000) / 10000);
+        if (st) api("mon_cam", sid, v).then(poll);
+        else { S.cam_rect = v; flushSave(); camHint(); }
+        toast("Область вебки сохранена");
+      } }]);
+  $(".modal").classList.add("wide");
+  const box = $("#cam-pick"), el = $("#cam-rect"), img = $("#cam-img"), cv = $("#cam-prev");
+  const draw = () => {
+    el.style.left = rect[0] * 100 + "%"; el.style.top = rect[1] * 100 + "%";
+    el.style.width = rect[2] * 100 + "%"; el.style.height = rect[3] * 100 + "%";
+    if (img.complete && img.naturalWidth) camPreview(cv, img, rect, pct);
+    for (const b of $$("[data-camset]")) b.classList.toggle("on", sameRect(b.dataset.camset.split(",").map(Number), rect));
+  };
+  img.onload = draw;
+  draw();
+  for (const b of $$("[data-camset]")) b.onclick = () => { rect = b.dataset.camset.split(",").map(Number); draw(); };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  let drag = null;
+  box.onpointerdown = (e) => {
+    e.preventDefault();
+    const bb = box.getBoundingClientRect();
+    const px = (e.clientX - bb.left) / bb.width, py = (e.clientY - bb.top) / bb.height;
+    const [x, y, w, h] = rect;
+    const inside = px >= x && px <= x + w && py >= y && py <= y + h;
+    const corner = Math.abs(px - (x + w)) < 0.03 && Math.abs(py - (y + h)) < 0.05;
+    drag = { mode: corner ? "size" : inside ? "move" : "new", px, py, r0: [...rect], bb };
+    box.setPointerCapture(e.pointerId);
+  };
+  box.onpointermove = (e) => {
+    if (!drag) return;
+    const { bb, r0 } = drag;
+    const px = clamp((e.clientX - bb.left) / bb.width, 0, 1), py = clamp((e.clientY - bb.top) / bb.height, 0, 1);
+    if (drag.mode === "move") {
+      rect = [clamp(r0[0] + px - drag.px, 0, 1 - r0[2]), clamp(r0[1] + py - drag.py, 0, 1 - r0[3]), r0[2], r0[3]];
+    } else if (drag.mode === "size") {
+      rect = [r0[0], r0[1], clamp(px - r0[0], 0.05, 1 - r0[0]), clamp(py - r0[1], 0.05, 1 - r0[1])];
+    } else {
+      const x0 = Math.min(px, drag.px), y0 = Math.min(py, drag.py);
+      rect = [x0, y0, Math.max(0.05, Math.abs(px - drag.px)), Math.max(0.05, Math.abs(py - drag.py))];
+      rect[0] = Math.min(rect[0], 1 - rect[2]); rect[1] = Math.min(rect[1], 1 - rect[3]);
+    }
+    draw();
+  };
+  box.onpointerup = box.onpointercancel = () => { drag = null; };
+}
+document.addEventListener("click", (e) => {
+  const p = e.target.closest("[data-campreset]");
+  if (p) { S.cam_rect = p.dataset.campreset.split(",").map(Number); flushSave(); camHint(); renderSide(); return; }
+  if (e.target.closest("#btn-cam-pick")) camModal(null);
+});
 let openDrawerId = null;
 function openDrawer(id) {
   if (id === "publish") { showPage("publish"); return; }
@@ -455,6 +590,7 @@ function openDrawer(id) {
   if (id === "filler") updateRatio();
   if (id === "texts") renderTexts();
   fillShowk($("#drawer-body"));
+  camHint();
   renderSide();
 }
 function closeDrawer() { $("#drawer").hidden = true; openDrawerId = null; }
@@ -987,6 +1123,7 @@ function monCard(st) {
     <div class="mon-act">
       <input type="checkbox" class="switch" data-mact="enable" ${st.enabled ? "checked" : ""} title="${st.enabled ? "Следить" : "Не следить"}" aria-label="Следить за ${esc(st.name)}">
       <button class="icon-btn" data-mact="web" title="Открыть канал" aria-label="Открыть канал">${icon("link")}</button>
+      <button class="icon-btn${st.cam ? " on" : ""}" data-mact="cam" title="${st.cam ? "Вебка задана — изменить" : "Где у него вебка (для раскладки «вебка + геймплей»)"}" aria-label="Где вебка">${icon("cam")}</button>
       <button class="icon-btn" data-mact="open" title="Папка с моментами" aria-label="Папка с моментами">${icon("folder")}</button>
       <button class="icon-btn" data-mact="up" title="Выше в очереди записи" aria-label="Выше">${icon("up")}</button>
       <button class="icon-btn" data-mact="del" title="Убрать" aria-label="Убрать">${icon("x")}</button>
@@ -1053,7 +1190,7 @@ function renderMonHints() {
   for (const el of $$(".mon-clip-opts")) el.hidden = save;
   $("#mon-mode-hint").textContent = save
     ? "Эфир пишется кусками в папку «_записи стримов». Ничего не режется и не выкладывается."
-    : "Эфир пишется кусками. Каждый кусок сразу разбирается: по всплескам смеха в чате и громким реакциям находятся смешные моменты, из них делаются ролики со сдвг-видео и баннерами.";
+    : "Эфир пишется кусками. Каждый кусок сразу разбирается: по всплескам смеха в чате и громким реакциям находятся смешные моменты, из них делаются ролики по настройкам ниже и справа.";
 }
 async function monAdd() {
   const inp = $("#mon-input");
@@ -1078,6 +1215,7 @@ document.addEventListener("click", async (e) => {
   if (a.dataset.mact === "up") { await api("mon_move", id, -1); return poll(); }
   if (a.dataset.mact === "open") { if (!(await api("mon_open", id))) toast("Моментов пока нет", true); return; }
   if (a.dataset.mact === "web") return api("open_url", st.url);
+  if (a.dataset.mact === "cam") return camModal(id);
 });
 document.addEventListener("change", (e) => {
   const a = e.target.closest('[data-mact="enable"]');

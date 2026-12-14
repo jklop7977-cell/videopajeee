@@ -445,3 +445,16 @@ input.color { width: 44px !important; flex: none; height: 32px; padding: 2px; bo
 div.mon-clip-opts { display: flex; flex-direction: column; gap: 14px; }
 .mon-settings .unit input { flex: 1; min-width: 0; width: 100%; }
 .mon-settings .grid2 .unit { display: flex; }
+
+/* ---------- раскладка «вебка + геймплей», подпись белым + жёлтым ---------- */
+.zone.cam { background: repeating-linear-gradient(135deg, #2F4A3A 0 10px, #365443 10px 20px); color: #D2EEDD; }
+.hook.outline { background: none; padding: 0; text-align: center; line-height: 1.05; paint-order: stroke fill; letter-spacing: .01em; overflow: visible; }
+.icon-btn.on { color: var(--accent, #FF8A3D); }
+.ai-box { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; border: 1px solid var(--line-2); }
+.cam-wrap { display: flex; gap: 14px; align-items: flex-start; }
+.cam-pick { position: relative; flex: 1; min-width: 0; user-select: none; touch-action: none; cursor: crosshair; border-radius: 8px; overflow: hidden; line-height: 0; }
+.cam-pick img { width: 100%; display: block; pointer-events: none; }
+.cam-rect { position: absolute; border: 2px solid #FFD400; box-shadow: 0 0 0 9999px rgba(0,0,0,.45); cursor: move; }
+.cam-rect i { position: absolute; right: -6px; bottom: -6px; width: 12px; height: 12px; background: #FFD400; border-radius: 3px; cursor: nwse-resize; }
+#cam-prev { width: 135px; height: 240px; border-radius: 10px; background: #000; flex: none; }
+@media (max-width: 560px) { .cam-wrap { flex-direction: column; align-items: center; } }
