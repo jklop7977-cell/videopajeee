@@ -1496,7 +1496,10 @@ async function zGenerate() {
 async function boot() {
   wire();
   const init = await api("init");
+  // пока настройки грузились, на странице залипалок уже могли что-то выбрать — не затираем это
+  const early = S.zalip;
   S = init.settings;
+  if (early) S.zalip = { ...(S.zalip || {}), ...early };
   applyTheme(S.theme);
   FILLERS = init.fillers;
   REDIRECT = init.redirect;
