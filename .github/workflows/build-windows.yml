@@ -93,6 +93,8 @@ jobs:
           # вторая попытка под M1–M4 на других машинах GitHub (у macos-15 arm часто нет свободных)
           - runner: macos-26
             arch: apple-silicon
+          - runner: macos-14
+            arch: apple-silicon
           - runner: macos-15-intel
             arch: intel
     runs-on: ${{ matrix.runner }}
