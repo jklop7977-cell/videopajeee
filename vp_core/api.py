@@ -14,6 +14,7 @@ from .config import Banner, Settings, banner_from_dict, fmt_time, load_settings,
 from .jobs import CANCELLED, DONE, FAILED, QUEUED, RUNNING, JobManager
 from .monitor import Monitor, safe_dir
 from .render import BANNER_EXT, IMAGE_EXT, VIDEO_EXT, FillerPicker, clip_count_preview, detect_key_color, parse_ranges
+from .updater import Updater
 from .uploads import UploadManager, title_part_from_file
 from .uploads import CANCELLED as U_CANCELLED
 from .uploads import DONE as U_DONE
@@ -172,6 +173,7 @@ class Api:
         self._manager = JobManager(log=self._log, parallel=self._settings.parallel, on_done=self._on_job_done)
         self._store = tiktok.AccountStore()
         self._uploads = UploadManager(self._store, self._tt_creds, log=self._log)
+        self._updater = Updater(log=self._log)
         self._login: dict = {"state": "idle"}
         self._login_cancel = threading.Event()
         self.last_ping = 0.0
@@ -659,7 +661,14 @@ class Api:
             start = max(0, min(int(log_from or 0), len(self._log_lines)))
             lines, total = self._log_lines[start:], len(self._log_lines)
         return {"jobs": jobs, "uploads": ups, "log": lines, "logTotal": total,
-                "accounts": self.tt_accounts(), "login": dict(self._login), "monitor": self._mon_view()}
+                "accounts": self.tt_accounts(), "login": dict(self._login), "monitor": self._mon_view(), "update": self._updater.view()}
+
+    # ------------------------------------------------------------ обновление
+    def update_check(self):
+        return self._updater.check()
+
+    def update_apply(self):
+        return self._updater.start()
 
     def _mon_view(self):
         m = self._monitor.view()

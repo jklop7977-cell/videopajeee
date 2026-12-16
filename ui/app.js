@@ -1127,6 +1127,7 @@ async function poll() {
     renderJobs(st.jobs);
     renderUploads(st.uploads);
     renderMonitor(st.monitor);
+    renderUpdate(st.update);
     if (JSON.stringify(st.accounts) !== JSON.stringify(ACCOUNTS)) { ACCOUNTS = st.accounts; renderAccounts(); renderSide(); }
     if (st.log.length) {
       const log = $("#log");
@@ -1138,6 +1139,35 @@ async function poll() {
   } catch (e) { /* окно закрывается или мост ещё не готов */ }
   polling = false;
 }
+
+// ------------------------------------------------------------ автообновление
+let UPD_HIDE = false;
+function renderUpdate(u) {
+  const bar = $("#upd-bar");
+  if (!u || !u.can) { bar.hidden = true; return; }
+  let html = "";
+  if (u.state === "available" && !UPD_HIDE) html = `<span>${icon("retry", 15)}<b>Вышла новая версия SlopMaker</b><span class="hint">сборка ${esc(u.latest)}, у вас ${esc(u.current)}</span></span><button class="btn accent small" data-upd="go">Обновить</button><button class="link" data-upd="later">Позже</button>`;
+  else if (u.state === "downloading") html = `<span>${icon("retry", 15)}<b>Скачиваю обновление… ${Math.round(u.progress * 100)}%</b></span><div class="bar"><b style="width:${Math.round(u.progress * 100)}%"></b></div>`;
+  else if (u.state === "installing") html = `<span>${icon("retry", 15)}<b>Устанавливаю — программа сейчас перезапустится</b></span>`;
+  else if (u.state === "error") html = `<span class="err-t"><b>${esc(u.error)}</b></span><button class="link" data-upd="manual">Скачать вручную</button><button class="link" data-upd="later">Скрыть</button>`;
+  bar.hidden = !html;
+  if (bar._h !== html) { bar._h = html; bar.innerHTML = html; }
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-upd]");
+  if (!b) return;
+  const u = LAST.update || {};
+  if (b.dataset.upd === "later") { UPD_HIDE = true; $("#upd-bar").hidden = true; return; }
+  if (b.dataset.upd === "manual") return api("open_url", u.url);
+  const busy = (LAST.jobs || []).some((j) => !["done", "failed", "cancelled"].includes(j.key)) || (LAST.monitor && LAST.monitor.recording);
+  const go = () => api("update_apply").then(poll);
+  if (busy) return modal("Обновить сейчас?", '<p class="note">Программа перезапустится: текущая нарезка и запись эфиров прервутся. Готовые ролики останутся.</p>',
+    [{ text: "Позже" }, { text: "Обновить", cls: "accent", on: go }]);
+  go();
+});
+function checkUpdates() { api("update_check").then(poll).catch(() => {}); }
+setTimeout(checkUpdates, 4000);
+setInterval(() => { UPD_HIDE = false; checkUpdates(); }, 30 * 60 * 1000);
 
 // ------------------------------------------------------------ стримеры
 const MON_STATUS = {

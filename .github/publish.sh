@@ -15,4 +15,8 @@ for i in 1 2 3; do
   fi
   sleep $((i * 5))
 done
+# рядом — коммит этой сборки: по нему программа понимает, что вышла новая версия
+sha="$(basename "$f").sha"
+echo "$GITHUB_SHA" > "$sha"
+for i in 1 2 3; do gh release upload latest "$sha" --clobber --repo "$GITHUB_REPOSITORY" && break; sleep $((i * 5)); done
 echo "Выложено: $f (${GITHUB_SHA::7})"
