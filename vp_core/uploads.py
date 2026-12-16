@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import itertools
+import json
 import os
 import re
 import threading
@@ -87,6 +88,9 @@ class UploadTask:
         self.error = ""
         self.publish_id = ""
         self.sid = 0                    # id стримера, если ролик пришёл из слежки
+        self.at = 0.0                   # своё время публикации (календарь); 0 — по очереди
+        self.done_at = 0.0
+        self.eta = 0.0                  # когда примерно выйдет (для календаря)
         self.cancel_event = threading.Event()
         self.thread = None
 
@@ -107,7 +111,67 @@ class UploadManager:
         self._rr = 0
         self._rr_by = {}
         self.history: list[tuple[int, float]] = []   # (id стримера, когда вышло) — для «Вышло за сутки»
+        self._saved_sig = None
+        self._load()
         threading.Thread(target=self._scheduler, daemon=True).start()
+
+    # -------------------------------------------------------------- сохранение очереди
+    # Запланированные публикации переживают перезапуск программы: очередь лежит в queue.json.
+    @staticmethod
+    def _qpath():
+        return os.path.join(app_dir(), "queue.json")
+
+    def _load(self):
+        try:
+            with open(self._qpath(), "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return
+        n = 0
+        for d in data if isinstance(data, list) else []:
+            acc = self.store.get(d.get("open_id", ""))
+            if not acc or not os.path.isfile(d.get("path", "")):
+                continue
+            t = UploadTask(d["path"], acc, d.get("caption", ""), d.get("title", ""), d.get("description", ""), d.get("tags"))
+            t.at = float(d.get("at") or 0)
+            t.sid = int(d.get("sid") or 0)
+            self.tasks.append(t)
+            n += 1
+        if n:
+            self.log(f"[публикации] из прошлого запуска в очереди: {n}")
+
+    def _save(self):
+        rows = [{"path": t.path, "open_id": t.open_id, "caption": t.caption, "title": t.title,
+                 "description": t.description, "tags": t.tags, "at": t.at, "sid": t.sid}
+                for t in self.tasks if t.state in (QUEUED, WAITING)]
+        sig = json.dumps(rows, ensure_ascii=False, sort_keys=True)
+        if sig == self._saved_sig:
+            return
+        try:
+            tmp = self._qpath() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(sig)
+            os.replace(tmp, self._qpath())
+            self._saved_sig = sig
+        except OSError:
+            pass
+
+    # -------------------------------------------------------------- календарь
+    def schedule(self, t: UploadTask, at: float):
+        with self.lock:
+            if t.state in (QUEUED, WAITING) and t.thread is None:
+                t.at = max(0.0, float(at or 0))
+                return True
+        return False
+
+    def plan(self, tasks, start: float, interval_min: float, slots):
+        """Раздать ролики по времени начиная со start: у каждого аккаунта — через интервал или по слотам."""
+        cur = {}
+        for t in tasks:
+            c = cur.get(t.open_id, start)
+            at = next_slot(c, slots) if slots else c
+            t.at = at
+            cur[t.open_id] = at + max(1.0, float(interval_min)) * 60
 
     # -------------------------------------------------------------- постановка
     def add(self, path, account: tiktok.Account, caption, title="", description="", tags=None):
@@ -166,6 +230,7 @@ class UploadManager:
                 if acc:
                     n = UploadTask(t.path, acc, t.caption, t.title, t.description, t.tags)
                     n.sid = t.sid
+                    n.at = t.at if t.at > time.time() else 0.0
                     self.tasks[self.tasks.index(t)] = n
 
     def remove(self, t: UploadTask):
@@ -193,10 +258,17 @@ class UploadManager:
         with self.lock:
             busy = {t.open_id for t in self.tasks if t.state == RUNNING}
             for t in self.tasks:
-                if t.state not in (QUEUED, WAITING) or t.thread is not None or t.open_id in busy:
+                if t.state not in (QUEUED, WAITING) or t.thread is not None:
+                    continue
+                if t.at > now:   # своё время из календаря — ждёт его, остальным не мешает
+                    t.state = WAITING
+                    same_day = time.localtime(t.at).tm_yday == time.localtime(now).tm_yday
+                    t.detail = "Запланировано на " + time.strftime("%H:%M" if same_day else "%d.%m %H:%M", time.localtime(t.at))
+                    continue
+                if t.open_id in busy:
                     continue
                 busy.add(t.open_id)  # дальше по этому аккаунту — только после текущего
-                allowed = self.next_allowed.get(t.open_id, 0)
+                allowed = 0 if t.at else self.next_allowed.get(t.open_id, 0)
                 if slots and allowed == 0:
                     # по расписанию: первый ролик аккаунта ждёт ближайшего слота
                     allowed = self.next_allowed[t.open_id] = next_slot(now - 30, slots)
@@ -209,6 +281,26 @@ class UploadManager:
                 t.state = RUNNING
                 t.thread = threading.Thread(target=self._run, args=(t,), daemon=True)
                 t.thread.start()
+            self._estimate(now, cfg, slots)
+            self._save()
+
+    def _estimate(self, now, cfg, slots):
+        """Примерное время выхода каждого ролика в очереди — для календаря."""
+        step = max(0.0, float(cfg.get("interval") or 0)) * 60
+        cur = {}
+        for t in self.tasks:
+            if t.state == RUNNING:
+                t.eta = now
+                cur[t.open_id] = max(cur.get(t.open_id, 0), now + step)
+        for t in self.tasks:
+            if t.state not in (QUEUED, WAITING):
+                continue
+            if t.at:
+                t.eta = max(t.at, now)
+                continue
+            c = max(now, cur.get(t.open_id, 0), self.next_allowed.get(t.open_id, 0))
+            t.eta = next_slot(c, slots) if slots else c
+            cur[t.open_id] = t.eta + max(step, 60)
 
     def _run_youtube(self, t: UploadTask, acc, cfg):
         t.detail = "Проверка входа…"
@@ -291,6 +383,7 @@ class UploadManager:
             with self.lock:
                 if t.state == DONE:
                     now = time.time()
+                    t.done_at = now
                     self.history = [h for h in self.history if h[1] > now - 86400] + [(t.sid, now)]
                     if cfg.get("schedule") == "slots" and parse_slots(cfg.get("slots", "")):
                         self.next_allowed[t.open_id] = next_slot(time.time() + 60, parse_slots(cfg["slots"]))

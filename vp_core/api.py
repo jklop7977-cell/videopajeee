@@ -655,8 +655,11 @@ class Api:
         for t in list(self._uploads.tasks):
             ups.append({"id": t.id, "file": os.path.basename(t.path), "account": t.account_title,
                         "platform": getattr(t, "platform", "tiktok"), "url": getattr(t, "url", ""),
-                        "key": _UP_KEY.get(t.state, "queued"), "label": t.state, "detail": t.detail,
-                        "progress": round(t.progress, 4), "hasError": bool(t.error)})
+                        "key": _UP_KEY.get(t.state, "queued"),
+                        "label": "Запланировано" if t.state == U_WAITING and t.at > time.time() else t.state, "detail": t.detail,
+                        "progress": round(t.progress, 4), "hasError": bool(t.error),
+                        "at": t.at, "eta": t.eta, "caption": t.caption, "path": t.path, "sid": t.sid,
+                        "doneAt": t.done_at})
         with self._log_lock:
             start = max(0, min(int(log_from or 0), len(self._log_lines)))
             lines, total = self._log_lines[start:], len(self._log_lines)
@@ -965,7 +968,16 @@ class Api:
         self._login_cancel.set()
         return True
 
-    def tt_upload_files(self):
+    def up_schedule(self, task_id, ts):
+        """Календарь: поставить ролику своё время (ts — unix-время в секундах; 0 — обратно в общую очередь)."""
+        t = next((x for x in self._uploads.tasks if x.id == int(task_id)), None)
+        return bool(t) and self._uploads.schedule(t, float(ts or 0))
+
+    def up_now(self, task_id):
+        t = next((x for x in self._uploads.tasks if x.id == int(task_id)), None)
+        return bool(t) and self._uploads.schedule(t, time.time())
+
+    def tt_upload_files(self, start=0):
         accounts = self._store.enabled()
         if not accounts:
             return {"ok": False, "error": "Сначала подключите и включите хотя бы один аккаунт TikTok или канал YouTube"}
@@ -977,6 +989,12 @@ class Api:
         files = sorted(files, key=title_part_from_file)
         added = self._uploads.enqueue_files(files, accounts, s.tt_distribution, s.tt_caption, s.tt_hashtags,
                                             yt=self._yt_tpl(s))
+        if start and float(start) > time.time() - 60:
+            from .uploads import parse_slots
+            slots = parse_slots(s.tt_slots) if s.tt_schedule == "slots" else []
+            self._uploads.plan(added, max(time.time(), float(start)), s.tt_interval, slots)
+            self._log(f"[TikTok] Запланировано публикаций: {len(added)} с {time.strftime('%d.%m %H:%M', time.localtime(float(start)))}")
+            return {"ok": True, "added": len(added)}
         self._log(f"[TikTok] В очередь добавлено публикаций: {len(added)}")
         return {"ok": True, "added": len(added)}
 

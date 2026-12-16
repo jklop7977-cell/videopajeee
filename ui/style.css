@@ -518,3 +518,32 @@ details.mon-settings > summary h2 { margin: 0; }
 .upd-bar .bar { flex: 0 0 200px; height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
 .upd-bar .bar > b { display: block; height: 100%; background: var(--accent); transition: width .3s; }
 .upd-bar .err-t { color: var(--err); }
+
+/* ---------- календарь публикаций ---------- */
+.cal-card { display: flex; flex-direction: column; gap: 12px; }
+.cal-head { display: flex; align-items: center; gap: 12px; }
+.cal-head .icon-btn { font-size: 18px; line-height: 1; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.cal-day { display: flex; flex-direction: column; gap: 6px; min-height: 150px; padding: 8px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--line); min-width: 0; transition: border-color .15s, background .15s; }
+.cal-day.today { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
+.cal-day.past { opacity: .6; }
+.cal-day.over { border-color: var(--accent); background: var(--accent-soft); }
+.cal-dh { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.cal-dh span { color: var(--muted); }
+.cal-dh b { font-size: 13px; }
+.cal-dh .icon-btn { margin-left: auto; width: 24px; height: 24px; font-size: 16px; }
+.cal-day.today .cal-dh b { color: var(--accent-text); }
+.cal-list { display: flex; flex-direction: column; gap: 5px; }
+.cal-empty { color: var(--faint); font-size: 12px; }
+.cal-item { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 7px; background: var(--raised); border-left: 3px solid var(--accent); font-size: 11.5px; cursor: pointer; min-width: 0; }
+.cal-item.youtube { border-left-color: #FF4D4D; }
+.cal-item.auto { border-left-style: dashed; }
+.cal-item.done { cursor: default; opacity: .6; border-left-color: var(--ok); }
+.cal-item.run { cursor: default; border-left-color: var(--info); }
+.cal-item.dragging { opacity: .4; }
+.cal-item b { font-size: 12px; font-variant-numeric: tabular-nums; }
+.cal-item span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.cal-item small { color: var(--muted); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-item[draggable="true"]:hover { background: var(--line-2); }
+@media (max-width: 1100px) { .cal-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.link.danger { color: var(--err); align-self: flex-start; font-size: 12.5px; }
