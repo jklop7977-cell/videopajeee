@@ -126,7 +126,7 @@ function flushSave() {
 function setVal(k, v, rerender = true) {
   if (["mon_strict", "mon_height"].includes(k)) v = Number(v);
   S[k] = v;
-  if (k === "mon_mode") { renderMonHints(); if (LAST.monitor) { $("#mon-list")._key = null; renderMonitor(LAST.monitor); } }
+  if (k === "mon_mode" || k === "mon_upload" || k === "mon_layout") { renderMonHints(); if (LAST.monitor) renderMonitor(LAST.monitor); }
   scheduleSave();
   if (k === "main_format") updateRatio();
   if (k === "hook_style" && v === "outline" && (+S.hook_size || 0) < 80) { S.hook_size = 88; fillForm(); fillShowk(); }
@@ -1144,40 +1144,133 @@ const MON_STATUS = {
   recording: ["Запись", "rec"], live: ["В эфире", "live"], waiting: ["Ждёт места", "wait"],
   offline: ["Оффлайн", "off"], checking: ["Проверяю…", "chk"], error: ["Ошибка", "err"],
 };
-let MON_F = "all";
-const monEls = new Map();
 function initials(n) { return String(n || "?").replace(/^https?:\/\//, "").replace(/[^A-Za-zА-Яа-я0-9]/g, "").slice(0, 2).toUpperCase() || "?"; }
 function fmtNum(n) { n = Number(n) || 0; return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(".", ",") + "K" : String(n); }
-function monCard(st) {
-  const [label, cls] = MON_STATUS[st.status] || ["—", "off"];
-  const avatar = st.avatar ? `<img src="${esc(st.avatar)}" alt="" loading="lazy">` : `<span>${esc(initials(st.name))}</span>`;
-  const line2 = st.title ? esc(st.title) : (st.error ? `<span class="err-t">${esc(st.error)}</span>` : (st.status === "offline" ? "Не в эфире" : ""));
-  const facts = [];
-  if (st.game) facts.push(`<span>${icon("play", 12)}${esc(st.game)}</span>`);
-  if (st.viewers) facts.push(`<span>${icon("eye", 12)}${fmtNum(st.viewers)}</span>`);
-  if (st.liveFor) facts.push(`<span>${icon("clock", 12)}в эфире ${esc(st.liveFor)}</span>`);
-  if (st.status === "recording") facts.push(`<span class="rec-t">● ${esc(st.recFor)} · ${st.recMb} МБ</span>`);
-  if (st.status === "recording" && st.kind === "twitch") facts.push(`<span>${icon("chat", 12)}${st.chat}/мин</span>`);
-  const done = S.mon_mode === "save" ? (st.saved ? `<b>${st.saved}</b> кусков записи` : "") : (st.clips ? `<b>${st.clips}</b> моментов` : (st.chunks ? `${st.chunks} разобрано` : ""));
-  return `<div class="mon-card s-${cls}${st.enabled ? "" : " disabled"}" data-sid="${st.id}">
-    <div class="mon-ava ${cls}">${avatar}</div>
-    <div class="mon-body">
-      <div class="mon-top"><b class="mon-name">${esc(st.name)}</b><span class="mon-pill ${cls}">${cls === "rec" || cls === "live" ? '<i class="live-dot"></i>' : ""}${label}</span>
-        ${st.kind !== "twitch" ? '<span class="mon-src">ссылка</span>' : ""}</div>
-      <div class="mon-title" title="${esc(st.title || st.error || "")}">${line2}</div>
-      <div class="mon-facts">${facts.join("")}</div>
+// «Обзор» стримеров: плитки-счётчики, лента карточек и подробная панель «Эфир → Монтаж → Публикация»
+let MON_SEL = null;
+const LIVE_ST = ["recording", "live", "waiting"];
+function agoText(sec) {
+  if (sec < 0) return "—";
+  if (sec < 60) return "только что";
+  if (sec < 3600) return `${Math.floor(sec / 60)} мин назад`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)} ч назад`;
+  return "больше суток";
+}
+function pubTargets() { return (ACCOUNTS || []).filter((a) => a.enabled !== false); }
+// [текст, цвет] для трёх этапов; цвет: red | yellow | green | grey | blue
+function stageLive(st, m) {
+  if (!st.enabled) return ["слежка выключена", "grey"];
+  if (st.status === "recording") return [`пишется · ${st.recFor}`, "red"];
+  if (st.status === "live") return [m.running ? "в эфире" : "в эфире, не пишется", "red"];
+  if (st.status === "waiting") return ["в эфире, ждёт места", "yellow"];
+  if (st.status === "error") return [st.error || "ошибка", "yellow"];
+  if (st.status === "checking") return ["проверяю…", "grey"];
+  return ["не в эфире", "grey"];
+}
+function stageEdit(st, m) {
+  if (S.mon_mode === "save" || !st.edit) return ["только запись", "grey"];
+  if (st.inWork) return [`в работе: ${st.inWork}`, "blue"];
+  if (st.clipsDay) return [`${st.clipsDay} за сутки · ${agoText(st.lastClip)}`, "green"];
+  if (!m.running) return ["слежка не запущена", "grey"];
+  return [LIVE_ST.includes(st.status) ? "ждёт первый кусок" : "ждёт эфир", "grey"];
+}
+function stagePub(st) {
+  if (S.mon_mode === "save" || !st.edit) return ["нечего выкладывать", "grey"];
+  if (!S.mon_upload) return ["автовыкладка выключена", "grey"];
+  if (!st.pub) return ["выключена", "grey"];
+  if (!pubTargets().length) return ["соцсети не подключены", "yellow"];
+  if (st.upFail) return [`ошибки: ${st.upFail}`, "red"];
+  if (st.upPlan) return [`в плане: ${st.upPlan}`, "blue"];
+  return [st.upDay ? `вышло за сутки: ${st.upDay}` : "ждёт ролики", st.upDay ? "green" : "grey"];
+}
+function monProblems(st, m) {
+  const p = [];
+  if (st.status === "error") p.push(st.error || "Не получается проверить эфир");
+  if (st.enabled && LIVE_ST.includes(st.status) && !m.running) p.push("Идёт эфир, но слежка не запущена — запись не ведётся.");
+  if (st.fails > 1) p.push(`Запись прерывалась ${st.fails} раз — проверьте интернет.`);
+  if (st.upFail) p.push(`Не выложилось роликов: ${st.upFail}. Подробности — на странице «Публикация».`);
+  if (S.mon_mode !== "save" && st.edit && S.mon_upload && st.pub && !pubTargets().length) p.push("Соцсети не подключены — клипы копятся, но не публикуются.");
+  return p;
+}
+const dotRow = (label, [text, c]) => `<div class="ov-row"><span>${label}</span><b class="c-${c}"><i></i>${esc(text)}</b></div>`;
+function ovMini(st, m) {
+  const [, cls] = MON_STATUS[st.status] || ["—", "off"];
+  const probs = monProblems(st, m).length;
+  const ava = st.avatar ? `<img src="${esc(st.avatar)}" alt="" loading="lazy">` : `<span>${esc(initials(st.name))}</span>`;
+  const tag = st.status === "recording" ? '<em class="t-live">эфир</em>' : st.status === "live" ? '<em class="t-live">эфир</em>'
+    : !st.enabled ? '<em class="t-off">выкл</em>' : st.status === "error" ? '<em class="t-warn">ошибка</em>' : '<em class="t-off">оффлайн</em>';
+  return `<button class="ov-mini s-${cls}${st.id === MON_SEL ? " sel" : ""}${st.enabled ? "" : " disabled"}" role="tab" aria-selected="${st.id === MON_SEL}" data-ovsel="${st.id}">
+    <div class="ov-mini-top"><span class="mon-ava sm ${cls}">${ava}</span><b>${esc(st.name)}</b>${tag}${probs ? `<span class="ov-warn" title="Проблем: ${probs}">!${probs}</span>` : ""}</div>
+    ${dotRow("Эфир", stageLive(st, m))}${dotRow("Монтаж", stageEdit(st, m))}${dotRow("Публикация", stagePub(st))}
+    ${!pubTargets().length && S.mon_upload && st.pub ? '<span class="ov-mini-link">Подключить соцсети →</span>' : ""}
+  </button>`;
+}
+function ovTile(label, value, sub, c = "") {
+  return `<div class="ov-tile"><span>${label}</span><b class="${c}">${value}</b><small>${sub}</small></div>`;
+}
+function ovPill([text, c]) { return `<span class="ov-pill c-${c}"><i></i>${esc(text)}</span>`; }
+function ovDetail(st, m) {
+  const ava = st.avatar ? `<img src="${esc(st.avatar)}" alt="">` : `<span>${esc(initials(st.name))}</span>`;
+  const [, cls] = MON_STATUS[st.status] || ["—", "off"];
+  const lay = { same: "как в нарезке", cam: "вебка + геймплей", filler: "со сдвг-видео" }[S.mon_layout] || "как в нарезке";
+  const probs = monProblems(st, m);
+  const save = S.mon_mode === "save";
+  const live = LIVE_ST.includes(st.status);
+  const accs = pubTargets();
+  const recent = (st.recent || []).map((p) => {
+    const name = p.split(/[\\/]/).pop();
+    return `<div class="ov-clip"><span title="${esc(p)}">${esc(name)}</span><button class="link" data-mact="manual" data-path="${esc(p)}">Выложить вручную</button></div>`;
+  }).join("");
+  return `<div class="ov-panel" data-sid="${st.id}">
+    <div class="ov-head">
+      <span class="mon-ava ${cls}">${ava}</span>
+      <div class="ov-head-t"><b>${esc(st.name)}</b>
+        <div class="ov-chips"><button class="ov-chip" data-mact="web">${st.kind === "twitch" ? "Twitch" : "Ссылка"} ${icon("link", 11)}</button><span class="ov-chip">оформление: ${lay}</span>${st.cam ? '<span class="ov-chip">вебка задана</span>' : ""}</div></div>
+      <div class="ov-head-act">
+        <button class="icon-btn${st.cam ? " on" : ""}" data-mact="cam" title="Где у него вебка" aria-label="Где вебка">${icon("cam")}</button>
+        <button class="icon-btn" data-mact="open" title="Папка с моментами" aria-label="Папка с моментами">${icon("folder")}</button>
+        <button class="icon-btn" data-mact="up" title="Выше в очереди записи" aria-label="Выше">${icon("up")}</button>
+        <button class="icon-btn" data-mact="del" title="Убрать" aria-label="Убрать">${icon("trash")}</button>
+        <button class="btn ghost small" data-mact="settings">Настройки</button>
+      </div>
     </div>
-    <div class="mon-done">${done}</div>
-    <div class="mon-act">
-      <input type="checkbox" class="switch" data-mact="enable" ${st.enabled ? "checked" : ""} title="${st.enabled ? "Следить" : "Не следить"}" aria-label="Следить за ${esc(st.name)}">
-      <button class="icon-btn" data-mact="web" title="Открыть канал" aria-label="Открыть канал">${icon("link")}</button>
-      <button class="icon-btn${st.cam ? " on" : ""}" data-mact="cam" title="${st.cam ? "Вебка задана — изменить" : "Где у него вебка (для раскладки «вебка + геймплей»)"}" aria-label="Где вебка">${icon("cam")}</button>
-      <button class="icon-btn" data-mact="open" title="Папка с моментами" aria-label="Папка с моментами">${icon("folder")}</button>
-      <button class="icon-btn" data-mact="up" title="Выше в очереди записи" aria-label="Выше">${icon("up")}</button>
-      <button class="icon-btn" data-mact="del" title="Убрать" aria-label="Убрать">${icon("x")}</button>
+    ${probs.map((p) => `<div class="ov-alert">${esc(p)}</div>`).join("")}
+    ${S.mon_mode !== "save" && st.edit && S.mon_layout === "cam" && !st.cam ? '<div class="ov-tip">Не задано, где у него вебка — возьмётся общая область из «Раскладки». <button class="link" data-mact="cam">Указать</button></div>' : ""}
+    <div class="ov-stages">
+      <div class="ov-stage">
+        <div class="ov-stage-h"><i>1</i><div><b>Эфир</b><small>${st.kind === "twitch" ? "Twitch" : "ссылка"} · запись</small></div>
+          <input type="checkbox" class="switch" data-mflag="enabled" ${st.enabled ? "checked" : ""} aria-label="Следить за эфиром"></div>
+        <div class="ov-pills">${ovPill(stageLive(st, m))}${!m.running && st.enabled ? ovPill(["слежка не запущена", "grey"]) : ""}</div>
+        <div class="ov-kv"><span>Трансляция</span><b title="${esc(st.title)}">${live ? esc(st.title || "в эфире") : "не в эфире"}</b></div>
+        ${st.game ? `<div class="ov-kv"><span>Игра</span><b>${esc(st.game)}</b></div>` : ""}
+        <div class="ov-kv"><span>Зрители</span><b>${live && st.viewers ? Number(st.viewers).toLocaleString("ru-RU") : "—"}</b></div>
+        <div class="ov-kv"><span>В эфире с</span><b>${st.liveSince ? `${st.liveSince} · ${esc(st.liveFor)}` : "—"}</b></div>
+        ${st.status === "recording" ? `<div class="ov-kv"><span>Записано</span><b>${esc(st.recFor)} · ${st.recMb} МБ</b></div>` : ""}
+        ${st.status === "recording" && st.kind === "twitch" ? `<div class="ov-kv"><span>Чат</span><b>${st.chat} сообщ./мин</b></div>` : ""}
+      </div>
+      <div class="ov-stage${save ? " off" : ""}">
+        <div class="ov-stage-h"><i>2</i><div><b>Монтаж</b><small>поиск моментов и оформление</small></div>
+          <input type="checkbox" class="switch" data-mflag="edit" ${st.edit && !save ? "checked" : ""} ${save ? "disabled" : ""} aria-label="Монтировать моменты"></div>
+        <div class="ov-pills">${ovPill(stageEdit(st, m))}</div>
+        <div class="ov-kv"><span>Клипов за сутки</span><b>${st.clipsDay}</b></div>
+        <div class="ov-kv"><span>Последний</span><b>${agoText(st.lastClip)}</b></div>
+        <div class="ov-kv"><span>В работе</span><b>${st.inWork}</b></div>
+        <div class="ov-kv"><span>Всего ${save || !st.edit ? "кусков записи" : "моментов"}</span><b>${save || !st.edit ? st.saved : st.clips}</b></div>
+      </div>
+      <div class="ov-stage${save || !st.edit ? " off" : ""}">
+        <div class="ov-stage-h"><i>3</i><div><b>Публикация</b><small>TikTok, YouTube Shorts</small></div>
+          <input type="checkbox" class="switch" data-mflag="pub" ${st.pub && S.mon_upload ? "checked" : ""} aria-label="Выкладывать ролики"></div>
+        <div class="ov-pills">${ovPill(stagePub(st))}</div>
+        ${!accs.length ? '<button class="btn ghost small" data-mact="connect">Подключить соцсети</button>' : `<div class="ov-kv"><span>Куда</span><b>${accs.length} ${accs.length === 1 ? "аккаунт" : accs.length < 5 ? "аккаунта" : "аккаунтов"}</b></div>`}
+        <div class="ov-kv"><span>В плане</span><b>${st.upPlan}</b></div>
+        <div class="ov-kv"><span>Ошибок</span><b>${st.upFail}</b></div>
+        <div class="ov-kv"><span>Вышло за сутки</span><b>${st.upDay}</b></div>
+        ${recent ? `<div class="ov-clips"><span class="field-label">Последние ролики — можно выложить вручную, без API</span>${recent}</div>` : ""}
+      </div>
     </div>
   </div>`;
 }
+function setHTML(el, html) { if (el._h !== html) { el._h = html; el.innerHTML = html; } }
 function renderMonitor(m) {
   if (!m) return;
   const bl = $("#badge-live");
@@ -1188,50 +1281,44 @@ function renderMonitor(m) {
   go.classList.toggle("accent", !m.running);
   go.classList.toggle("ghost", m.running);
   go.lastElementChild.textContent = m.running ? "Остановить слежку" : "Начать слежку";
-  const parts = [`${m.streamers.length} в списке`, `${m.live} в эфире`];
-  if (m.running) parts.push(`${m.recording} пишется`, S.mon_mode === "save" ? "" : `${m.clips} моментов`);
-  else if (m.live) parts.push("запись начнётся после «Начать слежку»");
-  if (m.pending) parts.push(`${m.pending} в разборе`);
-  $("#mon-stats").textContent = parts.filter(Boolean).join(" · ");
-  $("#mon-count").textContent = m.streamers.length ? `· ${m.streamers.length}` : "";
   const er = $("#mon-error");
   er.hidden = !m.error; er.textContent = m.error || "";
-  $("#mon-empty").hidden = m.streamers.length > 0;
-  const order = { recording: 0, live: 1, waiting: 2, checking: 3, error: 4, offline: 5 };
-  const rows = m.streamers.map((s, i) => ({ ...s, i }))
-    .filter((s) => MON_F === "all" || (MON_F === "live" ? ["recording", "live", "waiting"].includes(s.status) : !["recording", "live", "waiting"].includes(s.status)))
-    .sort((a, b) => (order[a.status] - order[b.status]) || (a.i - b.i));
-  const list = $("#mon-list");
-  if (list._key === null) { list.innerHTML = ""; monEls.clear(); list._key = ""; }
-  const seen = new Set();
-  const tmp = document.createElement("div");
-  rows.forEach((st, idx) => {
-    seen.add(st.id);
-    tmp.innerHTML = monCard(st);
-    const fresh = tmp.firstElementChild;
-    let el = monEls.get(st.id);
-    if (!el) { el = fresh; monEls.set(st.id, el); list.appendChild(el); }
-    else {
-      if (el.className !== fresh.className) el.className = fresh.className;
-      // части карточки меняем, только если они правда изменились; кнопки (.mon-act) — почти никогда
-      for (const sel of [".mon-ava", ".mon-top", ".mon-title", ".mon-facts", ".mon-done", ".mon-act"]) {
-        const a = $(sel, el), b = $(sel, fresh);
-        if (a.innerHTML !== b.innerHTML && !(sel === ".mon-act" && a.contains(document.activeElement) && a.matches(":hover"))) {
-          if (sel === ".mon-ava" && a.className !== b.className) a.className = b.className;
-          a.innerHTML = b.innerHTML;
-        } else if (sel === ".mon-ava" && a.className !== b.className) a.className = b.className;
-      }
-    }
-    if (list.children[idx] !== el) list.insertBefore(el, list.children[idx] || null);
+  const list = m.streamers;
+  $("#mon-empty").hidden = list.length > 0;
+  const order = { recording: 0, live: 1, waiting: 2, error: 3, checking: 4, offline: 5 };
+  const rows = list.map((s, i) => ({ ...s, i })).sort((a, b) => (a.enabled === b.enabled ? 0 : a.enabled ? -1 : 1) || (order[a.status] - order[b.status]) || (a.i - b.i));
+  if (!rows.some((r) => r.id === MON_SEL)) MON_SEL = rows.length ? rows[0].id : null;
+  const probs = rows.filter((r) => monProblems(r, m).length).length;
+  const idleLive = rows.filter((r) => r.enabled && LIVE_ST.includes(r.status)).length;
+  setHTML($("#ov-banner"), !m.running && idleLive
+    ? `<div class="ov-banner"><span class="ov-banner-ic">${icon("info", 16)}</span><div><b>Эфиры идут, но не пишутся</b><span>В эфире ${idleLive} из ${rows.length}. Запустите слежку — запись и монтаж включатся сами.</span></div><button class="btn small" data-mact="startmon">Начать слежку</button></div>`
+    : "");
+  setHTML($("#ov-stats"), list.length ? [
+    ovTile("Клипов за сутки", m.clipsDay, "собрано монтажом"),
+    ovTile("В очереди публикации", m.upPlan, "запланировано"),
+    ovTile("Вышло за сутки", m.upDay, "опубликовано", "c-green"),
+    ovTile("В эфире", `${m.live} из ${list.length}`, m.running ? `пишется: ${m.recording}` : "стримеров"),
+    ovTile("Проблемы", probs, probs ? (probs === 1 ? "стример требует внимания" : "стримеров требуют внимания") : "всё в порядке", probs ? "c-yellow" : ""),
+  ].join("") : "");
+  // карточки обновляем по одной и только изменившиеся — иначе клик попадает в момент перерисовки и теряется
+  const strip = $("#ov-cards"), tmp = document.createElement("div");
+  const keep = new Set();
+  rows.forEach((r, idx) => {
+    const html = ovMini(r, m);
+    let el = strip.querySelector(`[data-ovsel="${r.id}"]`);
+    if (!el) { tmp.innerHTML = html; el = tmp.firstElementChild; el._h = html; }
+    else if (el._h !== html) { tmp.innerHTML = html; const n = tmp.firstElementChild; el.className = n.className; el.setAttribute("aria-selected", n.getAttribute("aria-selected")); el.innerHTML = n.innerHTML; el._h = html; }
+    keep.add(el);
+    if (strip.children[idx] !== el) strip.insertBefore(el, strip.children[idx] || null);
   });
-  for (const [id, el] of monEls) if (!seen.has(id)) { el.remove(); monEls.delete(id); }
-  let note = $(".empty.small", list);
-  if (!rows.length && m.streamers.length) {
-    if (!note) list.insertAdjacentHTML("beforeend", `<div class="empty small">Под фильтр никто не попал.</div>`);
-  } else if (note) note.remove();
+  for (const el of [...strip.children]) if (!keep.has(el)) el.remove();
+  const sel = rows.find((r) => r.id === MON_SEL);
+  const det = $("#ov-detail");
+  // не перерисовываем панель, пока по ней кликают — иначе слетает нажатие
+  if (!det.querySelector("button:hover, input:hover, textarea:hover") || det._sel !== MON_SEL) { det._sel = MON_SEL; setHTML(det, sel ? ovDetail(sel, m) : ""); }
   $("#mon-note").innerHTML = m.running
     ? `<span class="live-dot"></span> Слежка идёт. Следующая проверка через ${m.nextPoll} с. Моменты появятся в очереди на странице «Нарезка».`
-    : "Ролики оформляются по настройкам справа: сдвг-видео, формат, баннеры, субтитры.";
+    : "Ролики оформляются по настройкам «Нарезки»: формат, сдвг-видео, баннеры, субтитры.";
 }
 function renderMonHints() {
   const save = S.mon_mode === "save";
@@ -1249,25 +1336,60 @@ async function monAdd() {
   toast(`Добавлено: ${r.added}` + (r.bad && r.bad.length ? `. Не понял: ${r.bad.join(", ")}` : ""), !!(r.bad && r.bad.length));
   poll();
 }
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* в окне программы буфер может быть закрыт */ }
+  const ta = document.createElement("textarea");
+  ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  ta.remove();
+  return ok;
+}
 document.addEventListener("click", async (e) => {
-  const f = e.target.closest("[data-monf]");
-  if (f) { MON_F = f.dataset.monf; for (const b of $$("[data-monf]")) b.classList.toggle("on", b === f); $("#mon-list")._key = null; return renderMonitor(LAST.monitor); }
+  const sel = e.target.closest("[data-ovsel]");
+  if (sel) { MON_SEL = Number(sel.dataset.ovsel); return renderMonitor(LAST.monitor); }
   const a = e.target.closest("[data-mact]");
-  if (!a || a.dataset.mact === "enable") return;
+  if (!a) return;
+  const act = a.dataset.mact;
+  if (act === "startmon") return $("#mon-go").click();
+  if (act === "connect") return showPage("publish");
+  if (act === "settings") { const d = $("#mon-settings"); d.open = true; return d.scrollIntoView({ behavior: "smooth", block: "start" }); }
   const id = Number(a.closest("[data-sid]").dataset.sid);
   const st = (LAST.monitor.streamers || []).find((x) => x.id === id) || {};
-  if (a.dataset.mact === "del") {
+  if (act === "del") {
     return modal("Убрать стримера?", `<p class="note">${esc(st.name)} пропадёт из списка${st.status === "recording" ? ", запись остановится, уже записанное разберётся" : ""}. Готовые моменты останутся в папке.</p>`,
       [{ text: "Отмена" }, { text: "Убрать", cls: "accent", on: () => api("mon_remove", id).then(poll) }]);
   }
-  if (a.dataset.mact === "up") { await api("mon_move", id, -1); return poll(); }
-  if (a.dataset.mact === "open") { if (!(await api("mon_open", id))) toast("Моментов пока нет", true); return; }
-  if (a.dataset.mact === "web") return api("open_url", st.url);
-  if (a.dataset.mact === "cam") return camModal(id);
+  if (act === "up") { await api("mon_move", id, -1); return poll(); }
+  if (act === "open") { if (!(await api("mon_open", id))) toast("Моментов пока нет", true); return; }
+  if (act === "web") return api("open_url", st.url);
+  if (act === "cam") return camModal(id);
+  if (act === "manual") {
+    const r = await api("manual_post", a.dataset.path);
+    if (!r.ok) return toast(r.error, true);
+    const copied = await copyText(r.caption);
+    modal("Выложить вручную", `<ol class="steps">
+        <li>В браузере открылась загрузка TikTok — войдите в нужный аккаунт.</li>
+        <li>Перетащите туда ролик из открывшейся папки (он уже выделен).</li>
+        <li>${copied ? "Подпись уже скопирована — вставьте её в описание (Ctrl/⌘ + V)." : "Скопируйте подпись ниже в описание."}</li></ol>
+      <textarea class="ov-cap" readonly>${esc(r.caption)}</textarea>`, [{ text: "Готово", cls: "accent" }]);
+  }
 });
-document.addEventListener("change", (e) => {
-  const a = e.target.closest('[data-mact="enable"]');
-  if (a) api("mon_enable", Number(a.closest("[data-sid]").dataset.sid), a.checked).then(poll);
+document.addEventListener("change", async (e) => {
+  const f = e.target.closest("[data-mflag]");
+  if (!f) return;
+  const id = Number(f.closest("[data-sid]").dataset.sid);
+  const k = f.dataset.mflag;
+  if (k === "enabled") await api("mon_enable", id, f.checked);
+  else {
+    // главный выключатель автовыкладки — в общих настройках; включаем его, если включили у стримера
+    if (k === "pub" && f.checked && !S.mon_upload) { setVal("mon_upload", true); fillForm(); }
+    await api("mon_flag", id, k, f.checked);
+  }
+  f.blur();
+  $("#ov-detail")._h = null;
+  poll();
 });
 
 // ------------------------------------------------------------ оформление

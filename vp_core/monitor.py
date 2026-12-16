@@ -82,11 +82,19 @@ class Streamer:
         self.retry_at = 0.0
         self.cam = None           # где вебка в кадре [x, y, ш, в] (доли) — для раскладки «вебка + геймплей»
         self.last_frame = ""      # свежий кусок записи — из него берём кадр для выбора вебки
+        self.edit = True          # монтировать моменты (выкл — только сохранять запись)
+        self.pub = True           # выкладывать его моменты (если включена автопубликация)
+        self.clip_log: list[float] = []   # когда собраны ролики — для «за сутки»
+        self.recent: list[str] = []       # последние готовые ролики — для ручной выкладки
 
     def to_json(self):
         d = {"id": self.id, "kind": self.kind, "key": self.key, "name": self.name, "enabled": self.enabled}
         if self.cam:
             d["cam"] = self.cam
+        if not self.edit:
+            d["edit"] = False
+        if not self.pub:
+            d["pub"] = False
         return d
 
     def view(self, chat_n=0):
@@ -96,7 +104,11 @@ class Streamer:
                 "liveFor": fmt_time(int(time.time() - self.live_since)) if self.live_since and self.status in (LIVE, RECORDING, WAITING) else "",
                 "recFor": fmt_time(int(time.time() - self.rec_started)) if self.status == RECORDING and self.rec_started else "",
                 "recMb": round(self.rec_bytes / 1048576), "chunks": self.chunks, "clips": self.clips,
-                "saved": self.saved, "chat": chat_n, "cam": self.cam,
+                "saved": self.saved, "chat": chat_n, "cam": self.cam, "edit": self.edit, "pub": self.pub,
+                "clipsDay": sum(1 for t in self.clip_log if t > time.time() - 86400),
+                "lastClip": int(time.time() - self.clip_log[-1]) if self.clip_log else -1,
+                "liveSince": time.strftime("%H:%M", time.localtime(self.live_since)) if self.live_since and self.status in (LIVE, RECORDING, WAITING) else "",
+                "fails": self.fails, "recent": self.recent[-5:][::-1],
                 "url": f"https://twitch.tv/{self.key}" if self.kind == "twitch" else self.key}
 
 
@@ -333,6 +345,8 @@ class Monitor:
                 cam = d.get("cam")
                 if isinstance(cam, list) and len(cam) == 4:
                     st.cam = [float(v) for v in cam]
+                st.edit = bool(d.get("edit", True))
+                st.pub = bool(d.get("pub", True))
                 self.streamers.append(st)
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -677,7 +691,7 @@ class Monitor:
         st.last_frame = path
         m = _SEG_NAME.search(os.path.basename(path))
         t0 = time.mktime(time.strptime(m.group(1), "%Y-%m-%d_%H-%M-%S")) if m else os.path.getmtime(path) - dur
-        if s.mon_mode == "save":
+        if s.mon_mode == "save" or not st.edit:
             st.saved += 1
             self.log(f"[стримеры] {st.name}: сохранён кусок записи {fmt_time(dur)} → {path}")
             return
@@ -698,7 +712,8 @@ class Monitor:
         js.parts = max(1, int(s.mon_parts))
         js.seg_seconds = max(5.0, float(s.mon_seconds))
         js.skip_start = js.skip_end = 0.0
-        js.tt_auto = bool(s.mon_upload)
+        js.tt_auto = bool(s.mon_upload) and st.pub
+        js.ctx_sid = st.id
         js.output_dir = os.path.join(s.output_dir, "Стримеры", safe_dir(st.name))
         js.ctx_streamer, js.ctx_game, js.ctx_title = st.name, st.game, st.title
         if s.mon_layout in ("cam", "filler"):
@@ -724,6 +739,10 @@ class Monitor:
                 keep.append((st, job, path, chat))
                 continue
             st.clips += len(job.files)
+            if job.files:
+                now = time.time()
+                st.clip_log = [t for t in st.clip_log if t > now - 86400] + [now] * len(job.files)
+                st.recent = (st.recent + list(job.files))[-10:]
             # кусок без ярких моментов — не засоряем им очередь (за ночь их были бы сотни)
             if job.state == "Готово" and not job.files and self.remove_job:
                 self.remove_job(job)

@@ -86,6 +86,7 @@ class UploadTask:
         self.progress = 0.0
         self.error = ""
         self.publish_id = ""
+        self.sid = 0                    # id стримера, если ролик пришёл из слежки
         self.cancel_event = threading.Event()
         self.thread = None
 
@@ -105,6 +106,7 @@ class UploadManager:
         self.next_allowed: dict[str, float] = {}
         self._rr = 0
         self._rr_by = {}
+        self.history: list[tuple[int, float]] = []   # (id стримера, когда вышло) — для «Вышло за сутки»
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     # -------------------------------------------------------------- постановка
@@ -114,7 +116,7 @@ class UploadManager:
             self.tasks.append(t)
         return t
 
-    def enqueue_files(self, files, accounts, distribution, template, tags, total=None, title=None, yt=None):
+    def enqueue_files(self, files, accounts, distribution, template, tags, total=None, title=None, yt=None, sid=0):
         """distribution: 'round' — по очереди на аккаунты, 'all' — каждый ролик во все.
         Раздача идёт отдельно внутри каждой площадки: ролик уходит и в TikTok, и на канал Shorts.
         yt — шаблоны YouTube: {"title": ..., "description": ..., "tags": ...}."""
@@ -143,9 +145,11 @@ class UploadManager:
                             yt.get("title", "{title} — часть {part}"), yt.get("description", "{title}"),
                             f_title, part, total, yt.get("tags", tags), acc.extra_tags)
                         added.append(self.add(f, acc, head, head, desc, tg))
+                        added[-1].sid = sid
                     else:
                         cap = tiktok.build_caption(template, f_title, part, total, tags, acc.extra_tags)
                         added.append(self.add(f, acc, cap))
+                        added[-1].sid = sid
         return added
 
     # -------------------------------------------------------------- управление
@@ -161,6 +165,7 @@ class UploadManager:
                 acc = self.store.get(t.open_id)
                 if acc:
                     n = UploadTask(t.path, acc, t.caption, t.title, t.description, t.tags)
+                    n.sid = t.sid
                     self.tasks[self.tasks.index(t)] = n
 
     def remove(self, t: UploadTask):
@@ -285,6 +290,8 @@ class UploadManager:
         finally:
             with self.lock:
                 if t.state == DONE:
+                    now = time.time()
+                    self.history = [h for h in self.history if h[1] > now - 86400] + [(t.sid, now)]
                     if cfg.get("schedule") == "slots" and parse_slots(cfg.get("slots", "")):
                         self.next_allowed[t.open_id] = next_slot(time.time() + 60, parse_slots(cfg["slots"]))
                     else:

@@ -173,6 +173,7 @@ class Settings:
     ctx_streamer: str = ""
     ctx_game: str = ""
     ctx_title: str = ""
+    ctx_sid: int = 0                  # служебное: из какого стримера ролик (для «Обзора»)
     texts: list = field(default_factory=list)  # свои надписи: {text, start, duration, position, size, color, box}
 
     # --- хайлайты стрима ---

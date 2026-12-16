@@ -120,12 +120,12 @@
   <!-- ============ СТРИМЕРЫ ============ -->
   <section class="page" id="page-streamers" hidden>
     <header class="page-head">
-      <h1>Стримеры</h1>
+      <div class="ov-title"><h1>Стримеры</h1><span class="hint">Эфир → монтаж → публикация</span></div>
       <div class="row-gap" style="margin-left:auto">
+        <button class="link" id="mon-check">Проверить сейчас</button>
         <button class="btn ghost" id="mon-folder">Папка с моментами</button>
         <button class="btn accent mon-go" id="mon-go"><i class="live-dot"></i><span>Начать слежку</span></button>
       </div>
-      <span class="stats" id="mon-stats"></span>
     </header>
 
     <div class="mon-hero" id="mon-hero">
@@ -138,26 +138,19 @@
       <div class="mon-error" id="mon-error" hidden></div>
     </div>
 
-    <div class="mon-grid">
-      <div class="mon-list-wrap">
-        <div class="list-head">
-          <h2>Кого смотрим <span class="muted" id="mon-count"></span></h2>
-          <div class="row-gap">
-            <div class="seg small" role="radiogroup" aria-label="Фильтр">
-              <button data-monf="all" class="on">Все</button><button data-monf="live">В эфире</button><button data-monf="off">Оффлайн</button>
-            </div>
-            <button class="link" id="mon-check">Проверить сейчас</button>
-          </div>
-        </div>
-        <div class="mon-list" id="mon-list"></div>
-        <div class="empty" id="mon-empty">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg>
-          <div><b>Добавьте стримеров</b><br>Впишите ники Twitch сверху (например <i>buster evelone2004 mokrivskyi</i>) и нажмите «Начать слежку». Программа сама увидит, кто вышел в эфир, начнёт запись и будет вырезать смешные моменты.</div>
-        </div>
-      </div>
+    <div id="ov-banner"></div>
+    <div class="ov-stats" id="ov-stats"></div>
+    <div class="ov-strip" id="ov-cards" role="tablist" aria-label="Стримеры"></div>
+    <div class="empty" id="mon-empty">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg>
+      <div><b>Добавьте стримеров</b><br>Впишите ники Twitch сверху (например <i>buster evelone2004 mokrivskyi</i>) и нажмите «Начать слежку». Программа сама увидит, кто вышел в эфир, начнёт запись и будет вырезать смешные моменты.</div>
+    </div>
+    <div class="ov-detail" id="ov-detail"></div>
 
-      <div class="card mon-settings">
-        <div class="card-head"><h2>Как работать</h2></div>
+    <details class="card mon-settings" id="mon-settings">
+      <summary><h2>Настройки слежки</h2><span class="hint">общие для всех стримеров</span></summary>
+      <div class="mon-set-body">
+        <span class="field-label">Что делать с эфиром</span>
         <div class="seg block" role="radiogroup" aria-label="Что делать с эфиром">
           <button data-seg="mon_mode" data-v="clips">Нарезать моменты</button>
           <button data-seg="mon_mode" data-v="save">Просто сохранять</button>
@@ -198,7 +191,7 @@
         <label class="switch-row"><span>Оставлять записи эфиров<br><span class="hint">иначе кусок удаляется после нарезки</span></span><input type="checkbox" class="switch" data-k="mon_keep"></label>
         <div class="mon-note" id="mon-note"></div>
       </div>
-    </div>
+    </details>
   </section>
 
   <!-- ============ ПУБЛИКАЦИЯ ============ -->

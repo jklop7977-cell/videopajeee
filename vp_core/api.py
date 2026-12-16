@@ -27,7 +27,7 @@ TIME_FIELDS = {"seg_seconds", "skip_start", "skip_end", "min_tail"}
 _JOB_KEY = {QUEUED: "queued", DONE: "done", FAILED: "failed", CANCELLED: "cancelled"}
 _PHASE = {"download": ("download", "Скачивание"), "probe": ("download", "Анализ"), "speech": ("speech", "Речь"),
           "cut": ("cut", "Нарезка"), "chat": ("download", "Стрим")}
-PRESET_SKIP = {"mon_on", "mon_rights", "ai_key", "ai_keys", "ctx_streamer", "ctx_game", "ctx_title", "tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
+PRESET_SKIP = {"mon_on", "mon_rights", "ai_key", "ai_keys", "ctx_streamer", "ctx_game", "ctx_title", "ctx_sid", "tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
 _UP_KEY = {U_RUNNING: "upload", U_DONE: "done", U_FAILED: "failed", U_CANCELLED: "cancelled", U_WAITING: "wait"}
 
 
@@ -40,6 +40,22 @@ def open_path(path):
         subprocess.Popen(["open", path])
     else:
         subprocess.Popen(["xdg-open", path])
+    return True
+
+
+def reveal_path(path):
+    """Показать файл выделенным в Проводнике / Finder."""
+    if not path or not os.path.exists(path):
+        return False
+    try:
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", path])
+        else:
+            subprocess.Popen(["xdg-open", os.path.dirname(path)])
+    except OSError:
+        return False
     return True
 
 
@@ -250,7 +266,8 @@ class Api:
             self._log(f"[{job.id}] Автопубликация пропущена: нет включённых аккаунтов TikTok")
             return
         added = self._uploads.enqueue_files(job.files, accounts, s.tt_distribution, s.tt_caption,
-                                            s.tt_hashtags, total=len(job.files), title=job.title, yt=self._yt_tpl(s))
+                                            s.tt_hashtags, total=len(job.files), title=job.title, yt=self._yt_tpl(s),
+                                            sid=s.ctx_sid)
         self._log(f"[{job.id}] В очередь публикаций добавлено: {len(added)}")
 
     @staticmethod
@@ -642,7 +659,22 @@ class Api:
             start = max(0, min(int(log_from or 0), len(self._log_lines)))
             lines, total = self._log_lines[start:], len(self._log_lines)
         return {"jobs": jobs, "uploads": ups, "log": lines, "logTotal": total,
-                "accounts": self.tt_accounts(), "login": dict(self._login), "monitor": self._monitor.view()}
+                "accounts": self.tt_accounts(), "login": dict(self._login), "monitor": self._mon_view()}
+
+    def _mon_view(self):
+        m = self._monitor.view()
+        day = time.time() - 86400
+        hist = [h for h in self._uploads.history if h[1] > day]
+        tasks = list(self._uploads.tasks)
+        for r in m["streamers"]:
+            r["upPlan"] = sum(1 for t in tasks if t.sid == r["id"] and not t.finished)
+            r["upFail"] = sum(1 for t in tasks if t.sid == r["id"] and t.state == U_FAILED)
+            r["upDay"] = sum(1 for h in hist if h[0] == r["id"])
+            r["inWork"] = sum(1 for st, job, *_ in self._monitor.jobs if st.id == r["id"] and not job.finished)
+        m["upPlan"] = sum(1 for t in tasks if t.sid and not t.finished)
+        m["upDay"] = sum(1 for h in hist if h[0])
+        m["clipsDay"] = sum(r["clipsDay"] for r in m["streamers"])
+        return m
 
     # ------------------------------------------------------------ стримеры
     def mon_add(self, text):
@@ -667,6 +699,30 @@ class Api:
 
     def mon_enable(self, sid, on):
         return self._monitor.set_enabled(sid, on)
+
+    def mon_flag(self, sid, key, on):
+        """Переключатели в «Обзоре»: edit — монтировать моменты, pub — выкладывать их."""
+        st = self._monitor.get(sid)
+        if not st or key not in ("edit", "pub"):
+            return False
+        setattr(st, key, bool(on))
+        self._monitor.save()
+        return True
+
+    def manual_post(self, path):
+        """Ручная выкладка без API: открыть загрузку TikTok, показать файл и вернуть подпись для буфера."""
+        if not path or not os.path.isfile(path):
+            return {"ok": False, "error": "Файл ролика не найден — возможно, его перенесли или удалили"}
+        s = self._settings
+        title, part = title_part_from_file(path)
+        try:
+            from . import tiktok
+            cap = tiktok.build_caption(s.tt_caption, title, part, part, s.tt_hashtags, "")
+        except Exception:  # noqa: BLE001
+            cap = title
+        self.open_url("https://www.tiktok.com/tiktokstudio/upload")
+        reveal_path(path)
+        return {"ok": True, "caption": cap}
 
     def mon_move(self, sid, delta):
         self._monitor.move(sid, delta)
