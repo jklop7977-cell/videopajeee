@@ -792,8 +792,8 @@ class Api:
 
     # ------------------------------------------------------------ область вебки
     @staticmethod
-    def _grab_frame(path, at=None):
-        """Кадр видео как data:image/jpeg (ширина до 960)."""
+    def _grab_frame(path, at=None, width=960):
+        """Кадр видео как data:image/jpeg (ширина до width)."""
         import base64
 
         from .ffmpeg_utils import ffmpeg_path, popen_kwargs, probe
@@ -808,7 +808,7 @@ class Api:
             try:
                 p = subprocess.run(
                     [ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", path,
-                     "-frames:v", "1", "-vf", "scale='min(960,iw)':-2", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4",
+                     "-frames:v", "1", "-vf", f"scale='min({int(width)},iw)':-2", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4",
                      "pipe:1"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=40, **popen_kwargs())
             except Exception:  # noqa: BLE001
                 continue
@@ -972,6 +972,13 @@ class Api:
         """Календарь: поставить ролику своё время (ts — unix-время в секундах; 0 — обратно в общую очередь)."""
         t = next((x for x in self._uploads.tasks if x.id == int(task_id)), None)
         return bool(t) and self._uploads.schedule(t, float(ts or 0))
+
+    def up_thumb(self, path):
+        """Маленький кадр ролика для календаря (кэшируется)."""
+        cache = self.__dict__.setdefault("_thumbs", {})
+        if path not in cache:
+            cache[path] = self._grab_frame(path, None, 180) if path and os.path.isfile(path) else ""
+        return cache[path]
 
     def up_now(self, task_id):
         t = next((x for x in self._uploads.tasks if x.id == int(task_id)), None)

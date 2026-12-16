@@ -981,55 +981,129 @@ function renderUploads(ups) {
   const active = n(["upload", "wait", "queued"]);
   $("#pub-stats").textContent = ups.length ? `${n(["upload"])} загружается · ${n(["wait", "queued"])} ждёт · ${n(["done"])} готово` : "";
   const bp = $("#badge-publish"); bp.hidden = !active; bp.textContent = active;
+  const td = dayStart(new Date()).getTime(), nToday = ups.filter((t) => ["wait", "queued"].includes(t.key) && calWhen(t) * 1000 >= td && calWhen(t) * 1000 < td + 86400000).length;
+  const bc = $("#badge-cal"); bc.hidden = !nToday; bc.textContent = nToday;
   renderCalendar(ups);
 }
 
-// ------------------------------------------------------------ календарь публикаций
-let CAL_START = null;   // понедельник показанной недели
+// ------------------------------------------------------------ календарь публикаций (отдельная вкладка)
+let CAL_START = null;    // понедельник показанной недели (в режиме «месяц» — любой день месяца)
+let CAL_VIEW = "week";   // week | month
+const THUMBS = new Map(); // путь ролика → кадр (data:image), "" — грузится
 function dayStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
 function weekStart(d) { const x = dayStart(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
 const DOW = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+const DOW_FULL = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"];
 const MON = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const MON_FULL = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
 const hhmm = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 function calWhen(t) { return t.key === "done" ? t.doneAt : (t.at && t.key !== "upload" ? t.at : t.eta); }
+function calItems(ups) {
+  return (ups || []).filter((t) => !["failed", "cancelled"].includes(t.key) && calWhen(t))
+    .map((t) => ({ ...t, when: new Date(calWhen(t) * 1000) })).sort((a, b) => a.when - b.when);
+}
+function calThumb(path) {
+  if (!path) return "";
+  if (!THUMBS.has(path)) {
+    THUMBS.set(path, "");
+    api("up_thumb", path).then((u) => { THUMBS.set(path, u || "-"); calRefresh(); }).catch(() => THUMBS.set(path, "-"));
+  }
+  const u = THUMBS.get(path);
+  return u && u !== "-" ? `<img src="${u}" alt="" loading="lazy">` : `<i>${icon("film", 14)}</i>`;
+}
+function inText(sec) {
+  if (sec < 60) return "меньше минуты";
+  const m = Math.round(sec / 60);
+  if (m < 60) return `${m} мин`;
+  const h = Math.floor(m / 60), r = m % 60;
+  if (h < 24) return r ? `${h} ч ${r} мин` : `${h} ч`;
+  const d = Math.floor(h / 24);
+  return `${d} ${d === 1 ? "день" : d < 5 ? "дня" : "дней"}${h % 24 ? ` ${h % 24} ч` : ""}`;
+}
+const PLAT = (t, short) => t.platform === "youtube" ? `<em class="pl yt">${short ? "YT" : "YouTube"}</em>` : `<em class="pl tt">${short ? "TT" : "TikTok"}</em>`;
+function calCard(t) {
+  const st = t.key === "done" ? "done" : t.key === "upload" ? "run" : t.at ? "fixed" : "auto";
+  const name = t.file.replace(/\.[^.]+$/, "");
+  const drag = ["done", "upload"].includes(t.key) ? "" : 'draggable="true"';
+  const badge = st === "done" ? '<span class="cs ok">вышло</span>' : st === "run" ? '<span class="cs run">грузится</span>' : st === "auto" ? '<span class="cs">≈ по очереди</span>' : "";
+  return `<div class="cal-item ${st} ${t.platform}" ${drag} data-calid="${t.id}" title="${esc(t.file)} — ${esc(t.account)}">
+    <div class="ci-thumb">${calThumb(t.path)}</div>
+    <div class="ci-body"><div class="ci-top"><b>${hhmm(t.when)}</b>${PLAT(t, true)}</div><span class="ci-name">${esc(name)}</span><small>${esc(t.account)}</small>${badge}</div></div>`;
+}
 function renderCalendar(ups) {
-  if ($("#page-publish").hidden) return;
+  if ($("#page-calendar").hidden) return;
   if (!CAL_START) CAL_START = weekStart(new Date());
-  const days = [...Array(7)].map((_, i) => { const d = new Date(CAL_START); d.setDate(d.getDate() + i); return d; });
-  $("#cal-range").textContent = `${days[0].getDate()} ${MON[days[0].getMonth()]} — ${days[6].getDate()} ${MON[days[6].getMonth()]}`;
-  const today = dayStart(new Date()).getTime();
-  const items = (ups || []).filter((t) => !["failed", "cancelled"].includes(t.key) && calWhen(t)).map((t) => ({ ...t, when: new Date(calWhen(t) * 1000) }));
-  const html = days.map((d) => {
-    const ds = d.getTime(), de = ds + 86400000;
-    const list = items.filter((t) => t.when >= ds && t.when < de).sort((a, b) => a.when - b.when);
-    const chips = list.map((t) => {
-      const st = t.key === "done" ? "done" : t.key === "upload" ? "run" : t.at ? "fixed" : "auto";
-      const name = t.file.replace(/\.[^.]+$/, "");
-      const drag = ["done", "upload"].includes(t.key) ? "" : 'draggable="true"';
-      return `<div class="cal-item ${st} ${t.platform}" ${drag} data-calid="${t.id}" title="${esc(t.file)} — ${esc(t.account)}">
-        <b>${t.key === "done" ? "✓ " : ""}${hhmm(t.when)}${t.at || t.key === "done" ? "" : " ≈"}</b><span>${esc(name)}</span><small>${t.platform === "youtube" ? "YouTube" : "TikTok"} · ${esc(t.account)}</small></div>`;
-    }).join("");
-    const add = ds >= today ? `<button class="icon-btn" data-caladd="${ds}" title="Запланировать ролики на этот день" aria-label="Запланировать на этот день">+</button>` : "";
-    return `<div class="cal-day${ds === today ? " today" : ""}${ds < today ? " past" : ""}" data-calday="${ds}">
-      <div class="cal-dh"><span>${DOW[(d.getDay() + 6) % 7]}</span><b>${d.getDate()} ${MON[d.getMonth()]}</b>${add}</div>
-      <div class="cal-list">${chips || '<span class="cal-empty">—</span>'}</div></div>`;
-  }).join("");
+  const items = calItems(ups), now = new Date(), today = dayStart(now).getTime();
+  // сводка
+  const future = items.filter((t) => !["done"].includes(t.key));
+  const next = future.find((t) => t.when >= now - 60000) || future[0];
+  const wk = weekStart(now).getTime();
+  const sum = [
+    ["Сегодня", items.filter((t) => t.when >= today && t.when < today + 86400000).length, "публикаций"],
+    ["На этой неделе", items.filter((t) => t.when >= wk && t.when < wk + 7 * 86400000).length, "всего в плане"],
+    ["Вышло", items.filter((t) => t.key === "done").length, "за эту сессию"],
+  ];
+  const sumHtml = sum.map(([a, b, c]) => `<div class="ov-tile"><span>${a}</span><b>${b}</b><small>${c}</small></div>`).join("")
+    + `<div class="ov-tile cal-next"><span>Следующая публикация</span>${next
+      ? `<b>${next.when < now ? "сейчас" : "через " + inText((next.when - now) / 1000)}</b><small>${esc(next.file)} · ${hhmm(next.when)}</small>`
+      : "<b>—</b><small>ничего не запланировано</small>"}</div>`;
+  setHTML($("#cal-sum"), sumHtml);
+  // сетка
+  let html = "", range = "";
+  if (CAL_VIEW === "week") {
+    const days = [...Array(7)].map((_, i) => { const d = new Date(CAL_START); d.setDate(d.getDate() + i); return d; });
+    range = days[0].getMonth() === days[6].getMonth()
+      ? `${days[0].getDate()}–${days[6].getDate()} ${MON[days[6].getMonth()]} ${days[6].getFullYear()}`
+      : `${days[0].getDate()} ${MON[days[0].getMonth()]} — ${days[6].getDate()} ${MON[days[6].getMonth()]} ${days[6].getFullYear()}`;
+    html = `<div class="cal-week">` + days.map((d, i) => {
+      const ds = d.getTime(), list = items.filter((t) => t.when >= ds && t.when < ds + 86400000);
+      const add = ds >= today ? `<button class="cal-add" data-caladd="${ds}" title="Запланировать ролики на этот день" aria-label="Запланировать на ${d.getDate()} ${MON[d.getMonth()]}">+</button>` : "";
+      return `<div class="cal-day${ds === today ? " today" : ""}${ds < today ? " past" : ""}" data-calday="${ds}">
+        <div class="cal-dh"><span>${DOW_FULL[i]}</span><b>${d.getDate()}</b>${list.length ? `<em>${list.length}</em>` : ""}${add}</div>
+        <div class="cal-list">${list.map(calCard).join("") || `<div class="cal-empty">${ds < today ? "" : "свободно"}</div>`}</div></div>`;
+    }).join("") + `</div>`;
+  } else {
+    const m0 = new Date(CAL_START.getFullYear(), CAL_START.getMonth(), 1), g0 = weekStart(m0);
+    range = `${MON_FULL[m0.getMonth()]} ${m0.getFullYear()}`;
+    html = `<div class="cal-month"><div class="cal-mh">${DOW.map((x) => `<span>${x}</span>`).join("")}</div><div class="cal-mg">` + [...Array(42)].map((_, i) => {
+      const d = new Date(g0); d.setDate(d.getDate() + i);
+      const ds = d.getTime(), list = items.filter((t) => t.when >= ds && t.when < ds + 86400000);
+      const pills = list.slice(0, 3).map((t) => `<span class="mp ${t.key === "done" ? "done" : ""} ${t.platform}">${hhmm(t.when)} ${esc(t.file.replace(/\.[^.]+$/, ""))}</span>`).join("");
+      return `<button class="cal-cell${d.getMonth() !== m0.getMonth() ? " other" : ""}${ds === today ? " today" : ""}${ds < today ? " past" : ""}" data-calgo="${ds}" data-calday="${ds}">
+        <b>${d.getDate()}</b>${pills}${list.length > 3 ? `<span class="mp more">ещё ${list.length - 3}</span>` : ""}</button>`;
+    }).join("") + `</div></div>`;
+  }
+  $("#cal-range").textContent = range;
   const g = $("#cal-grid");
   if (g._h !== html && !g._drag) { g._h = html; g.innerHTML = html; }
+  // ближайшие
+  const soon = future.filter((t) => t.when >= now - 3600000).slice(0, 8);
+  setHTML($("#cal-soon"), soon.length ? soon.map((t) => `<button class="cal-soon-it" data-calid="${t.id}">
+      <div class="ci-thumb">${calThumb(t.path)}</div>
+      <div><b>${esc(t.file.replace(/\.[^.]+$/, ""))}</b><span>${t.when.toDateString() === now.toDateString() ? "сегодня" : `${t.when.getDate()} ${MON[t.when.getMonth()]}`} в ${hhmm(t.when)} · ${t.when < now ? "сейчас" : "через " + inText((t.when - now) / 1000)}</span>
+      <small>${PLAT(t)} ${esc(t.account)}</small></div></button>`).join("")
+    : `<div class="empty small">Пока ничего не запланировано. Нажмите «+ Запланировать» или «+» у нужного дня.</div>`);
+  for (const b of $$("[data-calview]")) b.classList.toggle("on", b.dataset.calview === CAL_VIEW);
 }
-function calRefresh() { $("#cal-grid")._h = null; renderCalendar(LAST.uploads); }
+function calRefresh() { const g = $("#cal-grid"); if (g) g._h = null; renderCalendar(LAST.uploads); }
+function calShift(n) {
+  if (CAL_VIEW === "week") CAL_START.setDate(CAL_START.getDate() + 7 * n);
+  else CAL_START = new Date(CAL_START.getFullYear(), CAL_START.getMonth() + n, 1);
+  calRefresh();
+}
 function toLocalInput(ts) { const d = new Date(ts * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${hhmm(d)}`; }
 async function calSet(id, ts) {
   if (!(await api("up_schedule", id, ts))) return toast("Этот ролик уже публикуется — время не поменять", true);
-  $("#cal-grid")._h = null; poll();
+  calRefresh(); poll();
 }
 function calModal(t) {
   const when = calWhen(t) || Date.now() / 1000;
-  modal("Публикация", `<p class="note"><b>${esc(t.file)}</b><br>${t.platform === "youtube" ? "YouTube" : "TikTok"} · ${esc(t.account)}</p>
-    <div class="field"><label class="field-label" for="cal-dt">Когда выложить</label><input type="datetime-local" id="cal-dt" value="${toLocalInput(when)}"></div>
-    <p class="hint">${t.at ? "Время задано вручную." : "Сейчас ролик идёт по общей очереди, время примерное."}</p>
-    ${t.caption ? `<div class="field"><span class="field-label">Подпись</span><div class="example">${esc(t.caption)}</div></div>` : ""}
-    <button class="link danger" id="cal-cancel" data-id="${t.id}">Отменить эту публикацию</button>`, [
+  modal("Публикация", `<div class="cal-modal"><div class="ci-thumb big">${calThumb(t.path)}</div><div>
+      <p class="note"><b>${esc(t.file)}</b><br>${PLAT(t)} ${esc(t.account)}</p>
+      <div class="field"><label class="field-label" for="cal-dt">Когда выложить</label><input type="datetime-local" id="cal-dt" value="${toLocalInput(when)}"></div>
+      <p class="hint">${t.at ? "Время задано вручную." : "Сейчас ролик идёт по общей очереди, время примерное."}</p>
+      ${t.caption ? `<div class="field"><span class="field-label">Подпись</span><div class="example">${esc(t.caption)}</div></div>` : ""}
+      <button class="link danger" id="cal-cancel" data-id="${t.id}">Отменить эту публикацию</button></div></div>`, [
     ...(t.at ? [{ text: "По общей очереди", on: () => calSet(t.id, 0) }] : []),
     { text: "Выложить сейчас", on: async () => { await api("up_now", t.id); poll(); } },
     { text: "Сохранить время", cls: "accent", on: () => {
@@ -1046,17 +1120,18 @@ function firstSlot() {
   return m ? `${m[1].padStart(2, "0")}:${m[2]}` : "12:00";
 }
 function calAddModal(ds) {
-  const d = new Date(Number(ds)), now = Date.now();
+  const now = Date.now();
   const [h0, m0] = firstSlot().split(":").map(Number);
-  let t = new Date(d); t.setHours(h0, m0, 0, 0);
+  let t = new Date(Number(ds || dayStart(new Date()).getTime())); t.setHours(h0, m0, 0, 0);
   if (t.getTime() < now) t = new Date(now + 10 * 60000);
   const rule = S.tt_schedule === "slots" ? "по вашим слотам: " + esc(S.tt_slots || "") : `каждые ${S.tt_interval || 0} мин`;
-  modal(`Запланировать на ${d.getDate()} ${MON[d.getMonth()]}`, `<div class="field"><label class="field-label" for="cal-start">Первый ролик в</label><input type="time" id="cal-start" value="${hhmm(t)}"></div>
-    <p class="hint">Дальше — ${rule} на каждом аккаунте (настраивается в «Как выкладывать»).</p>`, [
+  modal("Запланировать ролики", `<div class="grid2"><div class="field"><label class="field-label" for="cal-sd">День</label><input type="date" id="cal-sd" value="${toLocalInput(t.getTime() / 1000).slice(0, 10)}"></div>
+    <div class="field"><label class="field-label" for="cal-start">Первый ролик в</label><input type="time" id="cal-start" value="${hhmm(t)}"></div></div>
+    <p class="hint">Следующие — ${rule} на каждом аккаунте (меняется на странице «Публикация» → «Как выкладывать»).</p>`, [
     { text: "Отмена" },
     { text: "Выбрать ролики…", cls: "accent", on: async () => {
-      const [h, m] = ($("#cal-start").value || "12:00").split(":").map(Number);
-      const st = new Date(d); st.setHours(h, m, 0, 0);
+      const st = new Date(`${$("#cal-sd").value}T${$("#cal-start").value || "12:00"}`);
+      if (isNaN(st)) return toast("Укажите день и время", true);
       await flushSave();
       const r = await api("tt_upload_files", Math.max(st.getTime(), Date.now()) / 1000);
       if (r.ok) { toast(`Запланировано роликов: ${r.added}`); poll(); } else if (r.error) toast(r.error, true);
@@ -1064,11 +1139,15 @@ function calAddModal(ds) {
   ]);
 }
 document.addEventListener("click", (e) => {
-  if (e.target.closest("#cal-prev")) { CAL_START.setDate(CAL_START.getDate() - 7); return calRefresh(); }
-  if (e.target.closest("#cal-next")) { CAL_START.setDate(CAL_START.getDate() + 7); return calRefresh(); }
+  if (e.target.closest("#cal-prev")) return calShift(-1);
+  if (e.target.closest("#cal-next")) return calShift(1);
   if (e.target.closest("#cal-today")) { CAL_START = weekStart(new Date()); return calRefresh(); }
-  const add = e.target.closest("[data-caladd]");
-  if (add) { if (!ACCOUNTS.length) return toast("Сначала подключите TikTok или YouTube", true); return calAddModal(add.dataset.caladd); }
+  const v = e.target.closest("[data-calview]");
+  if (v) { CAL_VIEW = v.dataset.calview; if (CAL_VIEW === "week") CAL_START = weekStart(CAL_START); return calRefresh(); }
+  const go = e.target.closest("[data-calgo]");
+  if (go) { CAL_VIEW = "week"; CAL_START = weekStart(new Date(Number(go.dataset.calgo))); return calRefresh(); }
+  const add = e.target.closest("[data-caladd], #cal-plan");
+  if (add) { if (!ACCOUNTS.length) return toast("Сначала подключите TikTok или YouTube на странице «Публикация»", true); return calAddModal(add.dataset.caladd); }
   if (e.target.closest("#cal-cancel")) {
     const id = Number($("#cal-cancel").dataset.id);
     closeModal();
@@ -1092,13 +1171,13 @@ document.addEventListener("dragstart", (e) => {
 document.addEventListener("dragend", () => {
   const g = $("#cal-grid");
   if (g) { g._drag = false; g._h = null; }
-  for (const x of $$(".cal-day.over")) x.classList.toggle("over", false);
+  for (const x of $$(".over")) x.classList.toggle("over", false);
 });
 document.addEventListener("dragover", (e) => {
   const d = e.target.closest && e.target.closest("[data-calday]");
   if (!d || (d.classList.contains("past") && !d.classList.contains("today"))) return;
   e.preventDefault();
-  for (const x of $$(".cal-day.over")) if (x !== d) x.classList.toggle("over", false);
+  for (const x of $$(".over")) if (x !== d) x.classList.toggle("over", false);
   d.classList.add("over");
 });
 document.addEventListener("drop", (e) => {
@@ -1115,6 +1194,17 @@ document.addEventListener("drop", (e) => {
   if (ts < Date.now() / 1000) ts = Date.now() / 1000 + 120;
   calSet(id, ts);
 });
+
+// ------------------------------------------------------------ версия и ручная проверка обновлений
+async function manualUpdateCheck() {
+  toast("Проверяю обновления…");
+  const u = await api("update_check");
+  poll();
+  if (!u.can) return toast(`Версия ${u.current || "из исходников"}: автообновление работает только в собранной программе (exe / dmg)`, true);
+  if (u.state === "available") { UPD_HIDE = false; return toast(`Есть новая версия ${u.latest} — нажмите «Обновить» сверху`); }
+  if (u.state === "latest") return toast(`У вас последняя версия (${u.current})`);
+  return toast(u.error || "Не удалось проверить обновления", true);
+}
 document.addEventListener("click", async (e) => {
   const u = e.target.closest("[data-up]");
   if (u) {
@@ -1245,7 +1335,9 @@ async function connect(platform = "tiktok") {
 function showPage(p) {
   for (const b of $$(".rail-btn")) b.classList.toggle("active", b.dataset.page === p);
   for (const s of $$(".page")) s.hidden = s.id !== "page-" + p;
-  if (p === "publish") { renderAccounts(); renderCaptionExample(); renderSchedule(); renderCalendar(LAST.uploads || []); }
+  const app = $(".app"); if (app) app.classList.toggle("wide", p === "calendar");   // календарю — вся ширина
+  if (p === "publish") { renderAccounts(); renderCaptionExample(); renderSchedule(); }
+  if (p === "calendar") calRefresh();
   if (p === "stats") renderStatsAccounts();
   if (p === "streamers") renderMonitor(LAST.monitor);
   if (p === "zalip") { const first = !ZP.inited; zInit(); if (!first) zCanvasSize(); zCount(); }
@@ -1277,6 +1369,8 @@ async function poll() {
 let UPD_HIDE = false;
 function renderUpdate(u) {
   const bar = $("#upd-bar");
+  const rv = $("#rail-ver");
+  if (u && rv) { const v = u.current || "dev"; if (rv.textContent !== v) rv.textContent = v; rv.classList.toggle("new", u.state === "available"); }
   if (!u || !u.can) { bar.hidden = true; return; }
   let html = "";
   if (u.state === "available" && !UPD_HIDE) html = `<span>${icon("retry", 15)}<b>Вышла новая версия SlopMaker</b><span class="hint">сборка ${esc(u.latest)}, у вас ${esc(u.current)}</span></span><button class="btn accent small" data-upd="go">Обновить</button><button class="link" data-upd="later">Позже</button>`;
@@ -1287,6 +1381,9 @@ function renderUpdate(u) {
   if (bar._h !== html) { bar._h = html; bar.innerHTML = html; }
 }
 document.addEventListener("click", (e) => {
+  if (e.target.closest("#rail-ver")) return manualUpdateCheck();
+  const gt = e.target.closest("[data-goto]");
+  if (gt) return showPage(gt.dataset.goto);
   const b = e.target.closest("[data-upd]");
   if (!b) return;
   const u = LAST.update || {};
