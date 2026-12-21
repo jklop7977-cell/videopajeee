@@ -1335,7 +1335,8 @@ async function connect(platform = "tiktok") {
 function showPage(p) {
   for (const b of $$(".rail-btn")) b.classList.toggle("active", b.dataset.page === p);
   for (const s of $$(".page")) s.hidden = s.id !== "page-" + p;
-  const app = $(".app"); if (app) app.classList.toggle("wide", p === "calendar");   // календарю — вся ширина
+  // панель «Кадр и настройки» нужна только нарезке и стримерам — остальным страницам отдаём всю ширину
+  const app = $(".app"); if (app) app.classList.toggle("wide", !["cut", "streamers"].includes(p));
   if (p === "publish") { renderAccounts(); renderCaptionExample(); renderSchedule(); }
   if (p === "calendar") calRefresh();
   if (p === "stats") renderStatsAccounts();
@@ -1380,7 +1381,13 @@ function renderUpdate(u) {
   bar.hidden = !html;
   if (bar._h !== html) { bar._h = html; bar.innerHTML = html; }
 }
+try { if (localStorage.getItem("slop-slim") === "1") document.querySelector(".app").classList.add("slim"); } catch (e) { /* нет хранилища */ }
 document.addEventListener("click", (e) => {
+  if (e.target.closest("#rail-fold")) {
+    const slim = $(".app").classList.toggle("slim");
+    try { localStorage.setItem("slop-slim", slim ? "1" : "0"); } catch (err) { /* нет хранилища */ }
+    return;
+  }
   if (e.target.closest("#rail-ver")) return manualUpdateCheck();
   const gt = e.target.closest("[data-goto]");
   if (gt) return showPage(gt.dataset.goto);
@@ -1907,7 +1914,7 @@ function renderStats() {
 // ------------------------------------------------------------ генератор залипалок
 const ZP = { inited: false, preview: null, busy: false, stop: false };
 const Z_LIVE = new Set(["bg", "ballColor", "trail", "speed", "palette", "colorIn", "colorOut", "hue", "ringColor", "spin",
-  "gravity", "lineW", "thick", "rainbowBalls", "counter", "hueStep", "ghosts", "lines"]);
+  "gravity", "lineW", "thick", "rainbowBalls", "counter", "hueStep", "ghosts", "lines", "bgStyle", "title", "title2"]);
 function zState() {
   if (!S.zalip || typeof S.zalip !== "object") S.zalip = {};
   const z = S.zalip;
@@ -2001,6 +2008,7 @@ function zRender() {
   const z = zState(), p = zParams();
   for (const b of $$("[data-zmode]")) b.classList.toggle("on", b.dataset.zmode === z.mode);
   $("#z-mode-name").textContent = Zalip.MODES[z.mode].name;
+  $("#z-mode-desc").textContent = Zalip.MODES[z.mode].desc;
   const fields = Zalip.schema(z.mode);
   const colors = fields.filter((f) => f.type === "color");
   const other = fields.filter((f) => f.type !== "color");
@@ -2008,6 +2016,7 @@ function zRender() {
     if (f.type === "range") return `<div class="field"><span class="field-label">${esc(f.label)}</span><div class="range-row"><input type="range" min="${f.min}" max="${f.max}" step="${f.step}" value="${esc(p[f.k])}" data-zk="${f.k}" aria-label="${esc(f.label)}"><b data-zv="${f.k}">${zFmt(p[f.k])}</b></div></div>`;
     if (f.type === "bool") return `<label class="switch-row"><span>${esc(f.label)}</span><input type="checkbox" class="switch" data-zk="${f.k}" ${p[f.k] ? "checked" : ""}></label>`;
     if (f.type === "select") return `<div class="field"><span class="field-label">${esc(f.label)}</span><select data-zk="${f.k}">${f.options.map(([v, l]) => `<option value="${v}"${p[f.k] === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
+    if (f.type === "text") return `<div class="field"><span class="field-label">${esc(f.label)}</span><input type="text" data-zk="${f.k}" value="${esc(p[f.k] || "")}" placeholder="${esc(f.ph || "")}" spellcheck="false"></div>`;
     return "";
   }).join("") + `<div class="colors">${colors.map((f) => `<div class="field"><span class="field-label">${esc(f.label)}</span><input type="color" class="color" data-zk="${f.k}" value="${esc(p[f.k])}"></div>`).join("")}</div>`;
 }

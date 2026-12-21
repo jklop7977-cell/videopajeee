@@ -39,6 +39,9 @@ const Zalip = (() => {
     { k: "ballColor", label: "Цвет шарика", type: "color", def: "#7CFFB2" },
     { k: "trail", label: "След шарика", type: "range", min: 0, max: 60, step: 1, def: 16 },
     { k: "speed", label: "Скорость времени", type: "range", min: 0.4, max: 2.5, step: 0.05, def: 1 },
+    { k: "bgStyle", label: "Фон", type: "select", def: "glow", options: [["solid", "Однотонный"], ["glow", "Мягкое свечение"], ["stars", "Звёзды"], ["grid", "Сетка"], ["aurora", "Переливы"]] },
+    { k: "title", label: "Заголовок сверху (белый)", type: "text", def: "", ph: "СМОЖЕТ ЛИ ШАРИК" },
+    { k: "title2", label: "Вторая строка (жёлтая)", type: "text", def: "", ph: "ВЫБРАТЬСЯ?" },
   ];
   const PALETTE = [
     { k: "palette", label: "Цвета колец", type: "select", def: "gradient", options: [["gradient", "Переход изнутри наружу"], ["rainbow", "Радуга"]] },
@@ -86,10 +89,74 @@ const Zalip = (() => {
   }
 
   // ---------------------------------------------------------- отрисовка
-  function frame(ctx, W, H, bg) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  // стиль фона задаёт Run.draw перед отрисовкой кадра (общий для всех режимов)
+  let BG_STYLE = "solid", BG_T = 0;
+  function paintBackground(ctx, W, H, bg) {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
+    const m = Math.min(W, H);
+    if (BG_STYLE === "glow" || BG_STYLE === "aurora") {
+      const g = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7);
+      g.addColorStop(0, "rgba(120,140,255,0.10)"); g.addColorStop(0.6, "rgba(60,40,120,0.05)"); g.addColorStop(1, "rgba(0,0,0,0.35)");
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
+    if (BG_STYLE === "aurora") {
+      for (let i = 0; i < 3; i++) {
+        const x = W * (0.5 + 0.35 * Math.sin(BG_T * 0.21 + i * 2.1)), y = H * (0.5 + 0.35 * Math.cos(BG_T * 0.17 + i * 1.7));
+        const g = ctx.createRadialGradient(x, y, 0, x, y, m * 0.6);
+        g.addColorStop(0, `hsla(${(BG_T * 12 + i * 120) % 360},90%,60%,0.13)`); g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      }
+    }
+    if (BG_STYLE === "stars") {
+      const r = rng(7);
+      for (let i = 0; i < 160; i++) {
+        const x = r() * W, y = r() * H, tw = 0.35 + 0.65 * Math.abs(Math.sin(BG_T * (0.5 + r()) + i));
+        ctx.globalAlpha = tw * (0.3 + r() * 0.7);
+        ctx.fillStyle = "#fff";
+        const sz = m * (0.0015 + r() * 0.0025);
+        ctx.fillRect(x, y, sz, sz);
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (BG_STYLE === "grid") {
+      const step = m / 14, off = (BG_T * step * 0.25) % step;
+      ctx.strokeStyle = "rgba(255,255,255,0.05)"; ctx.lineWidth = Math.max(1, m * 0.0015);
+      ctx.beginPath();
+      for (let x = (W / 2) % step; x < W; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+      for (let y = off; y < H; y += step) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+      ctx.stroke();
+      const g = ctx.createRadialGradient(W / 2, H / 2, m * 0.2, W / 2, H / 2, Math.max(W, H) * 0.75);
+      g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.6)");
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
+  }
+  // заголовок над ареной: белая и жёлтая строки, жирный шрифт с обводкой — как у клип-каналов
+  function drawTitle(ctx, W, H, t1, t2) {
+    const lines = [[String(t1 || "").trim().toUpperCase(), "#FFFFFF"], [String(t2 || "").trim().toUpperCase(), "#FFD400"]].filter((x) => x[0]);
+    if (!lines.length) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const m = Math.min(W, H), tall = H > W * 1.2;
+    let size = m * (tall ? 0.085 : 0.07);
+    const font = (s) => `900 ${s}px "Montserrat Black", "Montserrat ExtraBold", Inter, sans-serif`;
+    ctx.font = font(size);
+    const widest = Math.max(...lines.map((l) => ctx.measureText(l[0]).width));
+    if (widest > W * 0.9) size *= W * 0.9 / widest;
+    ctx.font = font(size);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+    const top = tall ? H * 0.13 : H * 0.075;
+    lines.forEach(([txt, col], i) => {
+      const y = top + i * size * 1.12;
+      ctx.lineWidth = size * 0.2; ctx.strokeStyle = "#000";
+      ctx.strokeText(txt, W / 2, y);
+      ctx.fillStyle = col; ctx.fillText(txt, W / 2, y);
+    });
+    ctx.restore();
+  }
+  function frame(ctx, W, H, bg) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    paintBackground(ctx, W, H, bg);
     const s = Math.min(W, H) * 0.46;
     ctx.setTransform(s, 0, 0, s, W / 2, H / 2);
     return s;
@@ -1379,6 +1446,7 @@ const Zalip = (() => {
         const h = Math.floor(r() * 360);
         o[x.k] = hslToHex(h, 90, x.k === "colorOut" ? 52 : 62);
       } else if (x.type === "select" && x.k === "palette") o[x.k] = r() < 0.5 ? "gradient" : "rainbow";
+      else if (x.type === "select" && x.k === "bgStyle") o[x.k] = ["glow", "stars", "grid", "aurora", "solid"][Math.floor(r() * 5)];
     }
     if (mode === "rings") o.inner = Math.min(o.inner, o.outer - 0.2);
     if (mode === "spiral") {   // чтобы раунд не растягивался на минуты
@@ -1418,7 +1486,11 @@ const Zalip = (() => {
       }
       this.time += dt;
     }
-    draw(ctx, W, H) { MODES[this.mode].draw(ctx, this.st, this.p, W, H); }
+    draw(ctx, W, H) {
+      BG_STYLE = this.p.bgStyle || "solid"; BG_T = this.time;
+      MODES[this.mode].draw(ctx, this.st, this.p, W, H);
+      drawTitle(ctx, W, H, this.p.title, this.p.title2);
+    }
   }
 
   // ---------------------------------------------------------- звук
