@@ -2207,6 +2207,7 @@ function renderVodAnalysis(a) {
       <div class="vm-body">
         <div class="vm-top"><b>${fmtHMS(m.start)} – ${fmtHMS(m.start + m.len)}</b><em class="vm-mood">${esc(m.mood)}</em>
           <span class="hint">чат ×${m.ratio} от обычного · ${m.msgs} сообщ. · смех ${m.laughs}${m.hype ? ` · хайп ${m.hype}` : ""}</span></div>
+        <div class="vm-parts">${vmParts(m)}</div>
         <div class="vm-tags">${m.top.map(([w, k]) => `<span>${esc(w)} <i>×${k}</i></span>`).join("")}</div>
         <div class="vm-sample">${m.sample.map((t) => `<span>${esc(t)}</span>`).join("")}</div>
       </div>
@@ -2214,6 +2215,12 @@ function renderVodAnalysis(a) {
     </div>`;
   }).join("") || `<div class="empty small">Нет моментов с оценкой от ${VOD.minScore}.</div>`);
   vodSelInfo();
+}
+// составляющие оценки: реакция чата, смех, хайп
+function vmParts(m) {
+  const n = Math.max(1, m.msgs);
+  const parts = [["Реакция чата", Math.min(100, Math.round(m.ratio * 8))], ["Смех", Math.min(100, Math.round(m.laughs / n * 160))], ["Хайп", Math.min(100, Math.round(m.hype / n * 200))]];
+  return parts.map(([k, v]) => `<span class="vp"><i>${k}</i><u><b style="width:${v}%"></b></u><em>${v}</em></span>`).join("");
 }
 function vodSelInfo() {
   const n = VOD.sel.size;

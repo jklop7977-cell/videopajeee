@@ -66,3 +66,38 @@ def pick_best(loud, count: int, length: float, start=0.0, end=None, min_gap=3.0,
         if all(i + L + min_gap <= c or c + L + min_gap <= i for _s, c in chosen):
             chosen.append((sc, i))
     return sorted((float(lo + i), float(L)) for _s, i in chosen)
+
+
+# ------------------------------------------------------------------ законченная мысль
+_END = (".", "!", "?", "…")
+
+
+def snap_to_speech(words, start: float, length: float, lo: float, hi: float,
+                   back: float = 4.0, fwd_start: float = 2.5, back_end: float = 3.0, fwd_end: float = 6.0):
+    """Сдвинуть границы отрывка на паузы в речи, чтобы фраза не обрывалась на полуслове.
+    words — [[слово, начало, конец], ...] по времени. lo/hi — допустимые границы источника.
+    Возвращает (начало, длина)."""
+    ws = [w for w in words if w[2] > start - back - 1 and w[1] < start + length + fwd_end + 1]
+    if len(ws) < 2:
+        return start, length
+    end = start + length
+    # возможные начала: первое слово после паузы ≥ 0,35 с или после конца предложения
+    starts, ends = [], []
+    for i, (txt, a, b) in enumerate(ws):
+        prev = ws[i - 1] if i else None
+        if prev is None or a - prev[2] >= 0.35 or str(prev[0]).rstrip().endswith(_END):
+            starts.append(a - 0.15)
+        nxt = ws[i + 1] if i + 1 < len(ws) else None
+        if nxt is None or nxt[1] - b >= 0.35 or str(txt).rstrip().endswith(_END):
+            ends.append(b + 0.25 + (0.2 if str(txt).rstrip().endswith(_END) else 0.0))
+    # если начало попало внутрь слова — хотя бы с начала этого слова
+    inside = next((w for w in ws if w[1] < start < w[2]), None)
+    cand = [t for t in starts if start - back <= t <= start + fwd_start]
+    new_start = min(cand, key=lambda t: abs(t - start)) if cand else (inside[1] - 0.1 if inside else start)
+    cand = [t for t in ends if end - back_end <= t <= end + fwd_end and t > new_start + 3]
+    # конец предложения ценнее просто паузы: при равном расстоянии берём его
+    new_end = min(cand, key=lambda t: abs(t - end)) if cand else end
+    new_start, new_end = max(lo, new_start), min(hi, new_end)
+    if new_end - new_start < max(3.0, length * 0.5):
+        return start, length
+    return round(new_start, 2), round(new_end - new_start, 2)

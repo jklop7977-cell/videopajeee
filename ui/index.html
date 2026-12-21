@@ -114,6 +114,7 @@
         <div class="field" style="flex:1;min-width:220px"><span class="field-label">Свой файл чата (необязательно)</span>
           <div class="pick"><input id="chat-file" data-k="stream_chat_file" readonly placeholder="чат возьму со стрима сам"><button class="btn ghost small" id="btn-chat-file">Выбрать</button><button class="btn ghost small" id="btn-chat-clear">Убрать</button></div></div>
       </div>
+      <label class="check"><input type="checkbox" data-k="snap_speech"><span>Законченная мысль: начинать и заканчивать ролик на паузе в речи, а не на полуслове <span class="hint">(распознаёт речь — чуть дольше)</span></span></label>
       <p class="note">Ссылка на запись стрима (VOD) на Twitch, YouTube или Kick. Чат берётся автоматически: на YouTube — повтор чата, на Twitch — чат записи. Если чата нет, моменты ищутся по звуку: крики, смех, резкие реакции. Скачиваются только найденные куски.</p>
     </div>
     <div class="preview-line" id="preview-line"></div>
@@ -188,6 +189,7 @@
               <button data-seg="mon_layout" data-v="filler">Со сдвг-видео</button>
             </div>
             <span class="hint">«Вебка + геймплей»: вебку каждому стримеру можно указать кнопкой с камерой, иначе берётся область из «Раскладки».</span></div>
+          <label class="switch-row"><span>Законченная мысль<br><span class="hint">момент начинается и кончается на паузе в речи, не на полуслове</span></span><input type="checkbox" class="switch" data-k="snap_speech"></label>
           <label class="switch-row"><span>Подпись от ИИ на стыке<br><span class="hint">белая + жёлтая строка по речи и чату, как у клип-каналов. Ключ — в «Надписях»</span></span><input type="checkbox" class="switch" data-k="mon_ai"></label>
         </div>
         <div class="grid2">
@@ -363,7 +365,7 @@
         </div>
       </div>
       <div class="vod-moments" id="vod-moments"></div>
-      <div class="vod-cutbar"><span class="hint">Ролики оформятся по настройкам справа: раскладка, субтитры, надписи, ИИ-подписи.</span><button class="btn accent" id="vod-cut" disabled>Отметьте моменты</button></div>
+      <div class="vod-cutbar"><label class="check"><input type="checkbox" data-k="snap_speech"><span>Законченная мысль — резать по паузам в речи</span></label><span class="hint">Оформление — по настройкам справа.</span><button class="btn accent" id="vod-cut" disabled>Отметьте моменты</button></div>
     </div>
   </section>
 

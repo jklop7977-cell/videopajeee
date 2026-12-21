@@ -12,7 +12,7 @@ from .ffmpeg_utils import Cancelled, make_thumb, probe, run_ffmpeg
 from .captions import Layout, build_ass
 from .config import app_dir
 from .fonts import fonts_dir
-from .moments import loudness_per_second, pick_best
+from .moments import loudness_per_second, pick_best, snap_to_speech
 from .qc import check_clip
 from .render import (FillerPicker, banner_timeline, banners_for_clip, build_clip_args, frame_layout, plan_segments,
                      shift_words)
@@ -209,7 +209,8 @@ class Job:
                     self.progress = 0.15 + 0.15 * (i + frac) / len(moments)
                     self.detail = f"Качаю момент {i + 1}/{len(moments)}"
                 base = os.path.join(src_dir, f"{safe_name(self.title, 40)} [момент {i + 1:02d}]")
-                p = st.download_section(url, a - 1.0, a + ln + 1.0, base, s.max_height, s_prog, self.cancel_event)
+                pad = 6.0 if s.snap_speech else 1.0   # запас, чтобы границу можно было сдвинуть на паузу в речи
+                p = st.download_section(url, a - pad, a + ln + pad, base, s.max_height, s_prog, self.cancel_event)
                 temp.append(p)
                 d = probe(p)["duration"] if os.path.getsize(p) > 2048 else 0.0
                 if d < 1.0:
@@ -327,7 +328,8 @@ class Job:
             # 3. речь → слова с таймкодами (для субтитров), отдельно для каждого исходного файла
             words_by = {}
             use_ai = bool(s.hook_enabled and s.ai_hook)
-            need_words = s.sub_enabled or (use_ai and speech_available())
+            snap = bool(s.snap_speech and s.split_mode in ("stream", "best") and speech_available())
+            need_words = s.sub_enabled or (use_ai and speech_available()) or snap
             if need_words and any(infos[p]["has_audio"] for p in infos):
                 if not speech_available():
                     raise RuntimeError("Модуль распознавания речи не установлен (faster-whisper). "
@@ -344,12 +346,24 @@ class Job:
                         self.detail = msg
 
                     self.detail = "Распознаю речь…"
-                    ranges = _merge([(cs, cs + cl) for (cs, cl), sp in zip(segs, srcs) if sp == p])
+                    ext = 6.0 if snap else 0.0
+                    ranges = _merge([(max(0.0, cs - ext), cs + cl + ext) for (cs, cl), sp in zip(segs, srcs) if sp == p])
                     words_by[p] = transcribe(p, ranges, s.sub_model, s.sub_lang, s.sub_translate,
                                              sp_prog, sp_status, self.cancel_event)
                 log(f"[{self.id}] Распознано слов: {sum(len(v) for v in words_by.values())}")
                 base_prog += w
                 rest -= w
+                if snap:
+                    # законченная мысль: границы — на паузах в речи, а не посреди фразы
+                    segs = list(segs)
+                    moved = 0
+                    for k, ((cs, cl), p) in enumerate(zip(segs, srcs)):
+                        ncs, ncl = snap_to_speech(words_by.get(p, []), cs, cl, 0.0, infos[p]["duration"])
+                        if abs(ncs - cs) > 0.05 or abs(ncl - cl) > 0.05:
+                            moved += 1
+                        segs[k] = (ncs, ncl)
+                    if moved:
+                        log(f"[{self.id}] Границы по паузам в речи подвинуты у {moved} из {len(segs)} отрывков")
 
             self.out_dir = unique_dir(os.path.join(s.output_dir, safe_name(self.title)))
             short = safe_name(self.title, 40)

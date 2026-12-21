@@ -132,6 +132,7 @@ class Settings:
     tt_slots: str = "10:00, 14:00, 19:00"
 
     # --- субтитры по речи ---
+    snap_speech: bool = True          # моменты стрима и «лучшие»: начинать и заканчивать на паузе в речи, не на полуслове
     sub_enabled: bool = False
     sub_model: str = "small"          # tiny | base | small | medium | large-v3
     sub_lang: str = "auto"            # auto | ru | en | uk | ...

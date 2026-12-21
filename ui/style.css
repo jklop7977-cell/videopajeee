@@ -708,3 +708,11 @@ details.mon-settings > summary h2 { margin: 0; }
 .fmt-card:hover { border-color: var(--text-3); }
 .fmt-card.on { border-color: var(--accent); background: var(--accent-soft); }
 .phone .zone.cam.over { position: absolute; left: 50%; transform: translateX(-50%); height: 16%; flex: none; border: 2px solid #fff; border-radius: 4px; z-index: 2; }
+
+.vm-parts { display: flex; gap: 14px; flex-wrap: wrap; }
+.vp { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.vp i { font-style: normal; }
+.vp u { width: 64px; height: 5px; border-radius: 3px; background: var(--raised); overflow: hidden; text-decoration: none; }
+.vp u b { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.vp em { font-style: normal; font-weight: 700; color: var(--text-2); min-width: 18px; }
+.vod-cutbar .check { font-size: 12.5px; }
