@@ -32,6 +32,9 @@
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 12a1.5 1.5 0 1 1 1.5 1.5A3 3 0 0 1 10.5 10.5 4.5 4.5 0 0 1 15 6a6 6 0 0 1 6 6 7.5 7.5 0 0 1-7.5 7.5A9 9 0 0 1 4.5 10.5"/></svg><span class="rail-label">Залипалки</span>
   </button>
   <div class="rail-sec">Выкладка</div>
+  <button class="rail-btn" data-page="gallery" aria-label="Готовые ролики" title="Готовые ролики: посмотреть, выложить, запланировать">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/></svg><span class="rail-label">Готовые ролики</span>
+  </button>
   <button class="rail-btn" data-page="publish" aria-label="Публикация в TikTok и YouTube Shorts" title="Публикация: TikTok и YouTube Shorts">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg><span class="rail-label">Публикация</span>
     <span class="badge" id="badge-publish" hidden></span>
@@ -340,6 +343,35 @@
     </div>
   </section>
 
+  <!-- ============ ГОТОВЫЕ РОЛИКИ ============ -->
+  <section class="page" id="page-gallery" hidden>
+    <header class="page-head">
+      <div class="ov-title"><h1>Готовые ролики</h1><span class="hint" id="gal-stats"></span></div>
+      <div class="row-gap" style="margin-left:auto">
+        <button class="btn ghost small" id="gal-folder">Открыть папку</button>
+        <button class="btn ghost small" id="gal-refresh">Обновить</button>
+      </div>
+    </header>
+    <div class="gal-tools">
+      <div class="seg small" role="radiogroup" aria-label="Фильтр">
+        <button data-galf="all" class="on">Все</button><button data-galf="new">Не выложены</button><button data-galf="posted">Выложены</button><button data-galf="clips">Нарезки</button><button data-galf="zalip">Залипалки</button>
+      </div>
+      <input id="gal-q" placeholder="Поиск по названию" spellcheck="false">
+      <button class="link" id="gal-all">Выбрать все</button>
+    </div>
+    <div class="gal-grid" id="gal-grid"></div>
+    <div class="empty small" id="gal-empty" hidden>Здесь появятся ролики из папки результатов. Нарежьте видео или стрим — и они будут тут.</div>
+    <div class="gal-bar" id="gal-bar" hidden>
+      <b id="gal-selinfo"></b>
+      <button class="link" id="gal-none">Снять выбор</button>
+      <div class="row-gap" style="margin-left:auto">
+        <button class="btn ghost small" id="gal-bdel">Удалить</button>
+        <button class="btn ghost small" id="gal-bplan">В календарь…</button>
+        <button class="btn accent small" id="gal-bpost">Выложить сейчас</button>
+      </div>
+    </div>
+  </section>
+
   <!-- ============ ЗАПИСИ СТРИМОВ ============ -->
   <section class="page" id="page-vods" hidden>
     <header class="page-head">
@@ -454,6 +486,7 @@
         <button class="btn ghost small" id="btn-stats-csv" disabled>В Excel</button>
       </div>
     </header>
+    <div class="card work-chart" id="work-chart"></div>
     <div class="stat-tiles" id="stat-tiles"></div>
     <div class="table-wrap"><table class="stats-table" id="stats-table"></table></div>
     <div class="empty small" id="stats-empty">Выберите аккаунт TikTok или канал YouTube и нажмите «Обновить»: покажу последние 20 роликов с просмотрами и лайками. Для TikTok нужен доступ video.list в приложении TikTok.</div>

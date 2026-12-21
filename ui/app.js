@@ -1044,7 +1044,12 @@ function calThumb(path) {
   if (!path) return "";
   if (!THUMBS.has(path)) {
     THUMBS.set(path, "");
-    api("up_thumb", path).then((u) => { THUMBS.set(path, u || "-"); calRefresh(); }).catch(() => THUMBS.set(path, "-"));
+    api("up_thumb", path).then((u) => {
+      THUMBS.set(path, u || "-");
+      clearTimeout(THUMBS.t);
+      // перерисовываем пачкой, когда подгрузилось несколько превью
+      THUMBS.t = setTimeout(() => { calRefresh(); const g = $("#gal-grid"); if (g) { g._h = null; renderGallery(); } }, 120);
+    }).catch(() => THUMBS.set(path, "-"));
   }
   const u = THUMBS.get(path);
   return u && u !== "-" ? `<img src="${u}" alt="" loading="lazy">` : `<i>${icon("film", 14)}</i>`;
@@ -1378,7 +1383,8 @@ function showPage(p) {
   if (p === "publish") { renderAccounts(); renderCaptionExample(); renderSchedule(); }
   if (p === "calendar") calRefresh();
   if (p === "vods") { renderVodChips(); if (VOD.an && VOD.an.state === "chat") vodPoll(); }
-  if (p === "stats") renderStatsAccounts();
+  if (p === "stats") { renderStatsAccounts(); renderWorkStats(); }
+  if (p === "gallery") galLoad();
   if (p === "streamers") renderMonitor(LAST.monitor);
   if (p === "zalip") { const first = !ZP.inited; zInit(); if (!first) zCanvasSize(); zCount(); }
 }
@@ -2299,3 +2305,124 @@ document.addEventListener("change", async (e) => {
   if (e.target.id === "vod-min") { VOD.minScore = Number(e.target.value) || 0; if (VOD.an) renderVodAnalysis(VOD.an); }
 });
 document.addEventListener("keydown", (e) => { if (e.target.id === "vod-input" && e.key === "Enter") vodLoad(); });
+
+// ------------------------------------------------------------ готовые ролики: галерея
+const GAL = { items: [], sel: new Set(), filter: "all", q: "" };
+async function galLoad() {
+  const r = await api("gallery");
+  GAL.items = r.items || [];
+  GAL.root = r.root;
+  for (const p of [...GAL.sel]) if (!GAL.items.some((x) => x.path === p)) GAL.sel.delete(p);
+  renderGallery();
+}
+function galVisible() {
+  const q = GAL.q.trim().toLowerCase();
+  return GAL.items.filter((it) => (GAL.filter === "all" || (GAL.filter === "new" ? !it.published && !it.queued : GAL.filter === "posted" ? it.published : GAL.filter === "zalip" ? it.zalip : !it.zalip))
+    && (!q || (it.name + " " + it.folder).toLowerCase().includes(q)));
+}
+function renderGallery() {
+  if ($("#page-gallery").hidden) return;
+  const list = galVisible();
+  const n = (f) => GAL.items.filter(f).length;
+  $("#gal-stats").textContent = GAL.items.length ? `${GAL.items.length} роликов · выложено ${n((x) => x.published)} · в очереди ${n((x) => x.queued)}` : "";
+  for (const b of $$("[data-galf]")) b.classList.toggle("on", b.dataset.galf === GAL.filter);
+  const html = list.map((it) => {
+    const on = GAL.sel.has(it.path);
+    const d = new Date(it.mtime * 1000);
+    const badge = it.published ? `<em class="gb ok">выложен${it.published > 1 ? ` ×${it.published}` : ""}</em>` : it.queued ? '<em class="gb q">в очереди</em>' : '<em class="gb new">новый</em>';
+    return `<div class="gal-card${on ? " on" : ""}" data-gal="${esc(it.path)}">
+      <div class="gal-thumb">${calThumb(it.path)}<label class="gal-check"><input type="checkbox" data-galsel="${esc(it.path)}" ${on ? "checked" : ""} aria-label="Выбрать"></label>
+        ${badge}${it.mat ? '<em class="gb mat" title="В речи есть мат — на YouTube не пойдёт">мат</em>' : ""}
+        <button class="gal-play" data-galopen="${esc(it.path)}" title="Посмотреть" aria-label="Посмотреть">▶</button></div>
+      <b title="${esc(it.name)}">${esc(it.name)}</b>
+      <span>${d.getDate()} ${MON[d.getMonth()]}, ${hhmm(d)} · ${it.mb} МБ${it.folder ? " · " + esc(it.folder) : ""}</span>
+      <div class="gal-act"><button class="link" data-galreveal="${esc(it.path)}">Папка</button><button class="link" data-galpost="${esc(it.path)}">Выложить</button><button class="link" data-galplan="${esc(it.path)}">В календарь</button></div>
+    </div>`;
+  }).join("");
+  const g = $("#gal-grid");
+  if (g._h !== html) { g._h = html; g.innerHTML = html; }
+  $("#gal-empty").hidden = list.length > 0;
+  const k = GAL.sel.size;
+  $("#gal-bar").hidden = !k;
+  $("#gal-selinfo").textContent = `Выбрано: ${k}`;
+}
+async function galPost(paths, start) {
+  if (!ACCOUNTS.length) return toast("Сначала подключите TikTok или YouTube на странице «Публикация»", true);
+  await flushSave();
+  const r = await api("tt_upload_files", start || 0, paths);
+  if (!r.ok) return r.error && toast(r.error, true);
+  toast(start ? `Запланировано публикаций: ${r.added}` : `В очередь публикаций: ${r.added}`);
+  GAL.sel.clear(); poll(); galLoad();
+}
+function galPlanModal(paths) {
+  const t = new Date(Date.now() + 30 * 60000);
+  const rule = S.tt_schedule === "slots" ? "по вашим слотам" : S.tt_schedule === "smart" ? "в случайное время окна, с учётом прогрева" : `каждые ${S.tt_interval || 0} мин`;
+  modal(`Запланировать ${paths.length} ${paths.length === 1 ? "ролик" : paths.length < 5 ? "ролика" : "роликов"}`, `<div class="grid2">
+      <div class="field"><label class="field-label" for="gp-d">Начиная с дня</label><input type="date" id="gp-d" value="${toLocalInput(t.getTime() / 1000).slice(0, 10)}"></div>
+      <div class="field"><label class="field-label" for="gp-t">и времени</label><input type="time" id="gp-t" value="${hhmm(t)}"></div></div>
+    <p class="hint">Дальше — ${rule} на каждом аккаунте. Поменять можно в «Календаре».</p>`, [
+    { text: "Отмена" },
+    { text: "Запланировать", cls: "accent", on: () => {
+      const st = new Date(`${$("#gp-d").value}T${$("#gp-t").value || "12:00"}`);
+      if (isNaN(st)) return toast("Укажите день и время", true);
+      galPost(paths, Math.max(st.getTime(), Date.now()) / 1000);
+    } },
+  ]);
+}
+document.addEventListener("click", async (e) => {
+  const f = e.target.closest("[data-galf]");
+  if (f) { GAL.filter = f.dataset.galf; return renderGallery(); }
+  const o = e.target.closest("[data-galopen]");
+  if (o) return api("gallery_open", o.dataset.galopen, false);
+  const rv = e.target.closest("[data-galreveal]");
+  if (rv) return api("gallery_open", rv.dataset.galreveal, true);
+  const ps = e.target.closest("[data-galpost]");
+  if (ps) return galPost([ps.dataset.galpost]);
+  const pl = e.target.closest("[data-galplan]");
+  if (pl) return galPlanModal([pl.dataset.galplan]);
+  if (e.target.closest("#gal-refresh")) return galLoad();
+  if (e.target.closest("#gal-folder")) return api("open_path", GAL.root);
+  if (e.target.closest("#gal-all")) { for (const it of galVisible()) GAL.sel.add(it.path); return renderGallery(); }
+  if (e.target.closest("#gal-none")) { GAL.sel.clear(); return renderGallery(); }
+  if (e.target.closest("#gal-bpost")) return galPost([...GAL.sel]);
+  if (e.target.closest("#gal-bplan")) return galPlanModal([...GAL.sel]);
+  if (e.target.closest("#gal-bdel")) {
+    const k = GAL.sel.size;
+    return modal("Удалить ролики?", `<p class="note">${k} ${k === 1 ? "файл" : "файлов"} будет удалено с диска без корзины.</p>`, [
+      { text: "Отмена" },
+      { text: "Удалить", cls: "accent", on: async () => { const n = await api("gallery_delete", [...GAL.sel]); toast(`Удалено: ${n}`); GAL.sel.clear(); galLoad(); } },
+    ]);
+  }
+  const card = e.target.closest("[data-gal]");
+  if (card && !e.target.closest("button, input, label")) {
+    const p = card.dataset.gal;
+    if (GAL.sel.has(p)) GAL.sel.delete(p); else GAL.sel.add(p);
+    renderGallery();
+  }
+});
+document.addEventListener("change", (e) => {
+  const c = e.target.closest("[data-galsel]");
+  if (!c) return;
+  if (c.checked) GAL.sel.add(c.dataset.galsel); else GAL.sel.delete(c.dataset.galsel);
+  renderGallery();
+});
+document.addEventListener("input", (e) => { if (e.target.id === "gal-q") { GAL.q = e.target.value; renderGallery(); } });
+
+// ------------------------------------------------------------ статистика: своя работа по дням
+async function renderWorkStats() {
+  const w = await api("work_stats", 14);
+  const box = $("#work-chart");
+  if (!box) return;
+  const mx = Math.max(1, ...w.made, ...w.posted);
+  const bars = w.days.map((d, i) => {
+    const dd = new Date(d + "T12:00:00");
+    return `<div class="wc-col" title="${dd.getDate()} ${MON[dd.getMonth()]}: сделано ${w.made[i]}, выложено ${w.posted[i]}">
+      <div class="wc-bars"><i class="m" style="height:${w.made[i] / mx * 100}%"></i><i class="p" style="height:${w.posted[i] / mx * 100}%"></i></div>
+      <span>${dd.getDate()}</span></div>`;
+  }).join("");
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  setHTML(box, `<div class="wc-head"><h2>Моя работа за 2 недели</h2>
+      <div class="wc-leg"><span><i class="m"></i>сделано роликов: <b>${sum(w.made)}</b></span><span><i class="p"></i>выложено: <b>${sum(w.posted)}</b></span>
+      <span>всего в папке: <b>${w.total}</b>, из них выложено <b>${w.published}</b></span></div></div>
+    <div class="wc-grid">${bars}</div>`);
+}

@@ -10,7 +10,7 @@ import time
 from dataclasses import asdict, fields
 
 from . import tiktok
-from .config import Banner, Settings, banner_from_dict, fmt_time, load_settings, parse_time, save_settings
+from .config import Banner, Settings, app_dir, banner_from_dict, fmt_time, load_settings, parse_time, save_settings
 from .jobs import CANCELLED, DONE, FAILED, QUEUED, RUNNING, JobManager
 from .monitor import Monitor, safe_dir
 from .render import BANNER_EXT, IMAGE_EXT, VIDEO_EXT, FillerPicker, clip_count_preview, detect_key_color, parse_ranges
@@ -35,12 +35,15 @@ _UP_KEY = {U_RUNNING: "upload", U_DONE: "done", U_FAILED: "failed", U_CANCELLED:
 def open_path(path):
     if not path or not os.path.exists(path):
         return False
-    if sys.platform == "win32":
-        os.startfile(path)  # noqa: S606
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", path])
-    else:
-        subprocess.Popen(["xdg-open", path])
+    try:
+        if sys.platform == "win32":
+            os.startfile(path)  # noqa: S606
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
+    except OSError:
+        return False
     return True
 
 
@@ -1048,12 +1051,16 @@ class Api:
         t = next((x for x in self._uploads.tasks if x.id == int(task_id)), None)
         return bool(t) and self._uploads.schedule(t, time.time())
 
-    def tt_upload_files(self, start=0):
+    def tt_upload_files(self, start=0, files=None):
+        """Выложить ролики: выбранные в диалоге или переданные списком (галерея). start — запланировать с этого времени."""
         accounts = self._store.enabled()
         if not accounts:
             return {"ok": False, "error": "Сначала подключите и включите хотя бы один аккаунт TikTok или канал YouTube"}
-        files = self._dialog("open", "Какие ролики выложить", multiple=True,
-                             types=self._types("Видео", VIDEO_EXT), directory=self._settings.output_dir)
+        if files:
+            files = [f for f in files if os.path.isfile(f)]
+        else:
+            files = self._dialog("open", "Какие ролики выложить", multiple=True,
+                                 types=self._types("Видео", VIDEO_EXT), directory=self._settings.output_dir)
         if not files:
             return {"ok": False, "error": ""}
         s = self._settings
@@ -1069,6 +1076,93 @@ class Api:
             return {"ok": True, "added": len(added)}
         self._log(f"[TikTok] В очередь добавлено публикаций: {len(added)}")
         return {"ok": True, "added": len(added)}
+
+    # ------------------------------------------------------------ галерея готовых роликов
+    def _published(self):
+        """{имя файла: (сколько раз выложен, последний раз)} из журнала публикаций."""
+        import csv
+
+        out = {}
+        try:
+            with open(os.path.join(app_dir(), "publications.csv"), "r", encoding="utf-8-sig") as f:
+                for row in csv.reader(f, delimiter=";"):
+                    if len(row) >= 5 and row[0] != "Дата" and not row[4].startswith("Ошибка"):
+                        n, _last = out.get(row[2], (0, ""))
+                        out[row[2]] = (n + 1, row[0])
+        except OSError:
+            pass
+        return out
+
+    def gallery(self, limit=300):
+        """Готовые ролики из папки результатов, новые сверху."""
+        from .profanity import is_marked
+
+        root = self._settings.output_dir
+        skip = {"_исходники", "_записи стримов", "work"}
+        files = []
+        for dp, dns, fns in os.walk(root):
+            dns[:] = [d for d in dns if d not in skip and not d.startswith(".")]
+            for fn in fns:
+                if fn.lower().endswith((".mp4", ".mov", ".webm")) and not fn.startswith("."):
+                    p = os.path.join(dp, fn)
+                    try:
+                        st = os.stat(p)
+                    except OSError:
+                        continue
+                    files.append((st.st_mtime, st.st_size, p))
+        files.sort(reverse=True)
+        pub = self._published()
+        queued = {t.path for t in self._uploads.tasks if not t.finished}
+        out = []
+        for mt, size, p in files[:int(limit)]:
+            rel = os.path.relpath(os.path.dirname(p), root)
+            n, last = pub.get(os.path.basename(p), (0, ""))
+            out.append({"path": p, "name": os.path.splitext(os.path.basename(p))[0], "folder": "" if rel == "." else rel,
+                        "mtime": mt, "mb": round(size / 1048576, 1), "published": n, "last": last,
+                        "queued": p in queued, "mat": is_marked(p), "zalip": "_залипалки" in rel})
+        return {"root": root, "items": out, "total": len(files)}
+
+    def gallery_delete(self, paths):
+        n = 0
+        for p in paths or []:
+            ap = os.path.abspath(p)
+            # удаляем только ролики внутри папки результатов
+            if ap.startswith(os.path.abspath(self._settings.output_dir) + os.sep) and os.path.isfile(ap):
+                try:
+                    os.remove(ap)
+                    n += 1
+                except OSError:
+                    pass
+        return n
+
+    def gallery_open(self, path, reveal=False):
+        return reveal_path(path) if reveal else open_path(path)
+
+    def work_stats(self, days=14):
+        """Сколько роликов сделано и выложено по дням (по папке результатов и журналу публикаций)."""
+        import csv
+        import datetime as dt
+
+        today = dt.date.today()
+        keys = [(today - dt.timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
+        made = dict.fromkeys(keys, 0)
+        posted = dict.fromkeys(keys, 0)
+        g = self.gallery(5000)
+        for it in g["items"]:
+            k = dt.date.fromtimestamp(it["mtime"]).isoformat()
+            if k in made:
+                made[k] += 1
+        try:
+            with open(os.path.join(app_dir(), "publications.csv"), "r", encoding="utf-8-sig") as f:
+                for row in csv.reader(f, delimiter=";"):
+                    if len(row) >= 5 and row[0] != "Дата" and not row[4].startswith("Ошибка"):
+                        k = row[0][:10]
+                        if k in posted:
+                            posted[k] += 1
+        except OSError:
+            pass
+        return {"days": keys, "made": [made[k] for k in keys], "posted": [posted[k] for k in keys],
+                "total": g["total"], "published": sum(1 for it in g["items"] if it["published"])}
 
     def upload_action(self, task_id, action):
         t = next((x for x in self._uploads.tasks if x.id == int(task_id)), None)
