@@ -393,6 +393,7 @@ const DRAWERS = {
     <div id="lay-cam" class="lay" hidden>
       <div class="field"><span class="field-label">Где вебка на стриме</span>
         <div class="seg block small">${CAM_PRESETS.map(([n, r]) => `<button data-campreset="${r.join(",")}">${n}</button>`).join("")}</div>
+        <label class="switch-row" style="margin-top:8px"><span>Искать вебку автоматически<br><span class="hint">в каждом видео по лицу и рамке; не нашёл — берётся область ниже</span></span><input type="checkbox" class="switch" data-k="cam_auto"></label>
         <button class="btn ghost wide" id="btn-cam-pick" style="margin-top:8px">${icon("cam", 14)} Выделить вебку на кадре из видео…</button>
         <span class="hint" id="cam-hint"></span></div>
       <div class="field" id="lay-camh"><span class="field-label">Высота вебки</span><div class="range-row"><input type="range" min="25" max="55" data-k="cam_ratio" data-live aria-label="Высота вебки"><b data-showk="cam_ratio"></b></div></div>
@@ -600,15 +601,19 @@ async function camModal(sid = null) {
       <div class="cam-pick" id="cam-pick"><img id="cam-img" src="${r.img}" alt="Кадр стрима" draggable="false"><div class="cam-rect" id="cam-rect"><i></i></div></div>
       <canvas id="cam-prev" width="135" height="240" aria-label="Как будет выглядеть ролик"></canvas>
     </div>
+    <div class="cam-auto-row"><button class="btn ghost small" id="cam-find">${icon("cam", 14)} Найти вебку автоматически</button><span class="hint" id="cam-find-res"></span></div>
     <div class="seg block small">${CAM_PRESETS.map(([n, x]) => `<button data-camset="${x.join(",")}">${n}</button>`).join("")}</div>
     <p class="note">Обведите мышью лицо стримера вместе с рамкой вебки. Рамку можно двигать, а за правый нижний угол — менять размер. Справа — как получится ролик.</p>`,
     [{ text: "Отмена" },
       ...(st && st.cam ? [{ text: "Как в общих настройках", on: () => api("mon_cam", sid, null).then(poll) }] : []),
       { text: "Сохранить", cls: "accent", on: () => {
         const v = rect.map((x) => Math.round(x * 10000) / 10000);
-        if (st) api("mon_cam", sid, v).then(poll);
-        else { S.cam_rect = v; flushSave(); camHint(); }
-        toast("Область вебки сохранена");
+        if (st) { api("mon_cam", sid, v).then(poll); toast("Область вебки сохранена"); }
+        else {
+          const wasAuto = S.cam_auto;
+          S.cam_rect = v; S.cam_auto = false; flushSave(); camHint(); fillForm();
+          toast(wasAuto ? "Область сохранена. Автопоиск выключен — во всех видео будет эта область" : "Область вебки сохранена");
+        }
       } }]);
   $(".modal").classList.add("wide");
   const box = $("#cam-pick"), el = $("#cam-rect"), img = $("#cam-img"), cv = $("#cam-prev");
@@ -621,6 +626,21 @@ async function camModal(sid = null) {
   img.onload = draw;
   draw();
   for (const b of $$("[data-camset]")) b.onclick = () => { rect = b.dataset.camset.split(",").map(Number); draw(); };
+  // автопоиск: по кнопке, а сразу — если вебка ещё не задана вручную
+  const find = async () => {
+    const out = $("#cam-find-res");
+    if (!r.src) { out.textContent = "Автопоиск работает по видео — выберите файл"; return; }
+    out.textContent = "Ищу лицо и рамку вебки…";
+    const f = await api("cam_find", r.src);
+    if (!$("#cam-find-res")) return;
+    if (f.full) { out.textContent = "Стример на весь кадр — отдельной вебки нет, лучше формат «Только видео»"; return; }
+    if (!f.rect) { out.textContent = f.error || "Не нашёл — выделите вручную"; out.classList.add("bad"); return; }
+    rect = f.rect.slice(); draw();
+    out.classList.remove("bad");
+    out.textContent = `Нашёл ✓ — проверьте рамку и нажмите «Сохранить»${f.edges < 2 ? " (рамка вебки нечёткая, область взята вокруг лица)" : ""}`;
+  };
+  $("#cam-find").onclick = find;
+  if (st ? !st.cam || st.camAuto : true) find();
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   let drag = null;
   box.onpointerdown = (e) => {
@@ -1537,7 +1557,7 @@ function ovDetail(st, m) {
     <div class="ov-head">
       <span class="mon-ava ${cls}">${ava}</span>
       <div class="ov-head-t"><b>${esc(st.name)}</b>
-        <div class="ov-chips"><button class="ov-chip" data-mact="web">${st.kind === "twitch" ? "Twitch" : "Ссылка"} ${icon("link", 11)}</button><span class="ov-chip">оформление: ${lay}</span>${st.cam ? '<span class="ov-chip">вебка задана</span>' : ""}</div></div>
+        <div class="ov-chips"><button class="ov-chip" data-mact="web">${st.kind === "twitch" ? "Twitch" : "Ссылка"} ${icon("link", 11)}</button><span class="ov-chip">оформление: ${lay}</span>${st.fullCam ? '<span class="ov-chip">без отдельной вебки</span>' : st.cam ? `<span class="ov-chip">вебка: ${st.camAuto ? "найдена сама" : "задана"}</span>` : ""}</div></div>
       <div class="ov-head-act">
         <button class="icon-btn${st.cam ? " on" : ""}" data-mact="cam" title="Где у него вебка" aria-label="Где вебка">${icon("cam")}</button>
         <button class="icon-btn" data-mact="open" title="Папка с моментами" aria-label="Папка с моментами">${icon("folder")}</button>

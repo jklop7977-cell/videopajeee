@@ -887,7 +887,7 @@ class Api:
         """Кадр, на котором пользователь выделяет вебку: из файла, из записи стримера или превью Twitch."""
         if path:
             img = self._grab_frame(path) if os.path.isfile(path) else ""
-            return {"ok": bool(img), "img": img, "error": "" if img else "Не получилось взять кадр из видео"}
+            return {"ok": bool(img), "img": img, "src": path, "error": "" if img else "Не получилось взять кадр из видео"}
         if sid is None:
             p = self._dialog("open", "Видео со стрима (чтобы найти вебку)", types=self._types("Видео", VIDEO_EXT))
             if not p:
@@ -904,7 +904,7 @@ class Api:
         for p in sorted(set(files), key=os.path.getmtime, reverse=True)[:2]:
             img = self._grab_frame(p, 1.0)
             if img:
-                return {"ok": True, "img": img}
+                return {"ok": True, "img": img, "src": p}
         if st.kind == "twitch":
             import base64
             import urllib.request
@@ -915,15 +915,33 @@ class Api:
                 with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310
                     final, data = r.geturl(), r.read()
                 if data[:2] == b"\xff\xd8" and "404" not in final:
-                    return {"ok": True, "img": "data:image/jpeg;base64," + base64.b64encode(data).decode()}
+                    import tempfile
+
+                    src = os.path.join(tempfile.gettempdir(), f"slop_preview_{st.key}.jpg")
+                    with open(src, "wb") as f:
+                        f.write(data)
+                    return {"ok": True, "img": "data:image/jpeg;base64," + base64.b64encode(data).decode(), "src": src}
             except Exception:  # noqa: BLE001
                 pass
         return {"ok": False, "error": "Нет кадра: стример не в эфире и записей нет. Выберите видео с его стрима."}
+
+    def cam_find(self, src):
+        """Найти вебку на видео/кадре src: {rect, full, conf} или {error}."""
+        from . import camfind
+
+        if not src or not os.path.isfile(src):
+            return {"error": "Нет видео для поиска"}
+        try:
+            return camfind.find_cam(src)
+        except Exception as e:  # noqa: BLE001
+            return {"error": str(e)}
 
     def mon_cam(self, sid, rect=None):
         st = self._monitor.get(sid)
         if not st:
             return False
+        st.cam_auto = False
+        st.full_cam = False
         if rect:
             try:
                 st.cam = [round(max(0.0, min(1.0, float(v))), 4) for v in rect][:4]
@@ -931,6 +949,7 @@ class Api:
                 return False
         else:
             st.cam = None
+            st.cam_tries = 0
         self._monitor.save()
         return True
 

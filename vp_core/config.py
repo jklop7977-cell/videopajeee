@@ -90,6 +90,7 @@ class Settings:
     main_fit: str = "crop"      # crop | blur | fit
     layout: str = "filler"      # filler — основное + сдвг-видео | cam — вебка сверху, геймплей снизу
                                 # | camover — геймплей на весь кадр, вебка в рамке поверх | full — только видео
+    cam_auto: bool = True       # искать вебку в каждом видео самому (по лицу и рамке); иначе — cam_rect
     camover_size: int = 46      # «вебка поверх»: ширина окна вебки, % ширины кадра
     camover_pos: str = "top"    # top | bottom — где окно вебки
     cam_rect: list = field(default_factory=lambda: [0.0, 0.0, 0.26, 0.34])  # где вебка в кадре: x, y, ш, в (доли)

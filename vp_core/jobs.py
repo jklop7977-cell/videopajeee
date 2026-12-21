@@ -219,6 +219,31 @@ class Job:
                 items.append((p, max(0.0, (d - ln) / 2), min(ln, d)))
         return items, temp
 
+    # ------------------------------------------------------------------ вебка
+    def _auto_cam(self, path, log):
+        """Найти вебку в видео; стрим без отдельной вебки — ролик на весь кадр."""
+        from . import camfind
+
+        s = self.settings
+        if not camfind.available():
+            return
+        self.detail = "Ищу вебку…"
+        try:
+            r = camfind.find_cam(path)
+        except Exception as e:  # noqa: BLE001
+            r = {"error": str(e)}
+        if r.get("full"):
+            s.layout = "full"
+            self.warnings.append("Отдельной вебки нет (стример на весь кадр) — ролики сделаны на весь кадр")
+            log(f"[{self.id}] Вебка: стример на весь кадр — раскладка «только видео»")
+        elif r.get("rect"):
+            s.cam_rect = list(r["rect"])
+            x, y, w, h = r["rect"]
+            log(f"[{self.id}] Вебка найдена: x {x:.0%}, y {y:.0%}, {w:.0%} × {h:.0%} кадра")
+        else:
+            self.warnings.append(f"Вебку не нашёл сам ({r.get('error', '')}) — взята область из настроек")
+            log(f"[{self.id}] Вебка не найдена: {r.get('error', '')}")
+
     # ------------------------------------------------------------------ ИИ-подпись
     def _ai_hook(self, i, src, cs, cl, words_by, log):
         """Две строки подписи от ИИ или None (тогда берётся обычный текст заголовка)."""
@@ -315,6 +340,8 @@ class Job:
                 srcs = [path] * len(segs)
                 infos = {path: info}
             self.clips_total = len(segs)
+            if s.layout in ("cam", "camover") and s.cam_auto:
+                self._auto_cam(srcs[0], log)
 
             picker = None
             if s.filler_enabled and s.layout == "filler":

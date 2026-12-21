@@ -86,11 +86,16 @@ class Streamer:
         self.pub = True           # выкладывать его моменты (если включена автопубликация)
         self.clip_log: list[float] = []   # когда собраны ролики — для «за сутки»
         self.recent: list[str] = []       # последние готовые ролики — для ручной выкладки
+        self.cam_auto = False     # вебка найдена автоматически (а не выделена вручную)
+        self.full_cam = False     # стример на весь кадр — отдельной вебки нет
+        self.cam_tries = 0
 
     def to_json(self):
         d = {"id": self.id, "kind": self.kind, "key": self.key, "name": self.name, "enabled": self.enabled}
         if self.cam:
             d["cam"] = self.cam
+            if self.cam_auto:
+                d["cam_auto"] = True
         if not self.edit:
             d["edit"] = False
         if not self.pub:
@@ -105,6 +110,7 @@ class Streamer:
                 "recFor": fmt_time(int(time.time() - self.rec_started)) if self.status == RECORDING and self.rec_started else "",
                 "recMb": round(self.rec_bytes / 1048576), "chunks": self.chunks, "clips": self.clips,
                 "saved": self.saved, "chat": chat_n, "cam": self.cam, "edit": self.edit, "pub": self.pub,
+                "camAuto": self.cam_auto, "fullCam": self.full_cam,
                 "clipsDay": sum(1 for t in self.clip_log if t > time.time() - 86400),
                 "lastClip": int(time.time() - self.clip_log[-1]) if self.clip_log else -1,
                 "liveSince": time.strftime("%H:%M", time.localtime(self.live_since)) if self.live_since and self.status in (LIVE, RECORDING, WAITING) else "",
@@ -345,6 +351,7 @@ class Monitor:
                 cam = d.get("cam")
                 if isinstance(cam, list) and len(cam) == 4:
                     st.cam = [float(v) for v in cam]
+                st.cam_auto = bool(d.get("cam_auto", False))
                 st.edit = bool(d.get("edit", True))
                 st.pub = bool(d.get("pub", True))
                 self.streamers.append(st)
@@ -718,8 +725,13 @@ class Monitor:
         js.ctx_streamer, js.ctx_game, js.ctx_title = st.name, st.game, st.title
         if s.mon_layout in ("cam", "camover", "full", "filler"):
             js.layout = s.mon_layout
+        if js.layout in ("cam", "camover") and not st.cam and not st.full_cam and s.cam_auto and st.cam_tries < 3:
+            self._find_cam(st, path)
+        if st.full_cam and js.layout in ("cam", "camover"):
+            js.layout = "full"
         if st.cam:
             js.cam_rect = list(st.cam)
+            js.cam_auto = False   # уже знаем, где вебка — не ищем в каждом куске
         if s.mon_ai:
             js.hook_enabled = js.ai_hook = True
             js.hook_style = "outline"
@@ -731,6 +743,26 @@ class Monitor:
         self.jobs.append((st, job, path, chat_path))
         self.log(f"[стримеры] {st.name}: кусок {fmt_time(dur)} ушёл на поиск моментов"
                  + (f" (чат: {len(self.chat.between(st.key, t0, t0 + dur))} сообщ.)" if st.kind == "twitch" else ""))
+
+    def _find_cam(self, st, path):
+        from . import camfind
+
+        st.cam_tries += 1
+        if not camfind.available():
+            return
+        try:
+            r = camfind.find_cam(path)
+        except Exception as e:  # noqa: BLE001
+            r = {"error": str(e)}
+        if r.get("full"):
+            st.full_cam = True
+            self.log(f"[стримеры] {st.name}: отдельной вебки нет — ролики будут на весь кадр")
+        elif r.get("rect"):
+            st.cam, st.cam_auto = list(r["rect"]), True
+            self.save()
+            self.log(f"[стримеры] {st.name}: вебка найдена автоматически ({r['rect'][2]:.0%} × {r['rect'][3]:.0%} кадра)")
+        else:
+            self.log(f"[стримеры] {st.name}: вебку не нашёл ({r.get('error', '')}), попытка {st.cam_tries} из 3")
 
     def _reap(self, s):
         keep = []
