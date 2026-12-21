@@ -316,7 +316,7 @@ class Job:
             self.clips_total = len(segs)
 
             picker = None
-            if s.filler_enabled and s.layout != "cam":
+            if s.filler_enabled and s.layout == "filler":
                 picker = FillerPicker(s.filler_dir)
                 if not len(picker):
                     raise RuntimeError(

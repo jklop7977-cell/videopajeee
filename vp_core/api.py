@@ -412,7 +412,7 @@ class Api:
         warnings = []
         if not s.output_dir:
             return "Укажите папку для сохранения (справа → Сохранение)", warnings
-        if s.filler_enabled and s.layout != "cam":
+        if s.filler_enabled and s.layout == "filler":
             if not s.filler_dir or not os.path.isdir(s.filler_dir):
                 return "Выберите папку со сдвг-видео (справа → Сдвг-видео) или выключите их", warnings
             if not len(FillerPicker(s.filler_dir)):
@@ -811,7 +811,7 @@ class Api:
         if s.mon_mode == "clips":
             chk = copy.deepcopy(s)
             chk.split_mode = "length"
-            if s.mon_layout in ("cam", "filler"):
+            if s.mon_layout in ("cam", "camover", "full", "filler"):
                 chk.layout = s.mon_layout
             if s.mon_ai:
                 chk.hook_enabled = chk.ai_hook = True

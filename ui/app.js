@@ -223,9 +223,17 @@ function mainPct() {
   const a = MAIN_FORMATS[f] || 16 / 9; // «как в видео»: в макете показываем обычное горизонтальное 16:9
   return Math.round(Math.max(20, Math.min(80, (W / a) / H * 100)));
 }
+const PIC = (body) => `<svg viewBox="0 0 36 64" width="30" height="54" aria-hidden="true"><rect x="1" y="1" width="34" height="62" rx="5" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".5"/>${body}</svg>`;
+const LAYOUTS = [
+  ["cam", "Вебка + игра", "Вебка стримера сверху, геймплей снизу", PIC('<rect x="3" y="3" width="30" height="22" rx="3" fill="#FF7A59"/><rect x="3" y="27" width="30" height="34" rx="3" fill="#5B8CFF"/>')],
+  ["camover", "Игра + окно вебки", "Геймплей на весь кадр, вебка в рамке поверх", PIC('<rect x="3" y="3" width="30" height="58" rx="3" fill="#5B8CFF"/><rect x="8" y="7" width="20" height="13" rx="2" fill="#FF7A59" stroke="#fff" stroke-width="1"/>')],
+  ["filler", "Видео + залипалка", "Основное видео и сдвг-видео / залипалка", PIC('<rect x="3" y="3" width="30" height="29" rx="3" fill="#5B8CFF"/><rect x="3" y="34" width="30" height="27" rx="3" fill="#B26BFF" opacity=".75"/>')],
+  ["full", "Только видео", "Одно видео на весь кадр (обрезка или размытый фон)", PIC('<rect x="3" y="3" width="30" height="58" rx="3" fill="#5B8CFF" opacity=".35"/><rect x="3" y="20" width="30" height="24" rx="2" fill="#5B8CFF"/>')],
+];
 function renderPhone() {
   const ph = $("#phone");
   const cam = S.layout === "cam";
+  if (S.layout === "camover" || S.layout === "full") return renderPhoneSolo(ph);
   const ratio = cam ? 100 - (Number(S.cam_ratio) || 40) : mainPct();
   const filler = cam || !!S.filler_enabled;
   const mainFirst = cam ? false : S.main_position !== "bottom";
@@ -294,6 +302,20 @@ function renderPhone() {
   ].map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("");
 }
 
+// «игра + окно вебки» и «только видео»: одно видео на весь кадр
+function renderPhoneSolo(ph) {
+  const over = S.layout === "camover";
+  const fitCls = S.main_fit === "crop" ? "" : S.main_fit;
+  const inner = S.main_fit === "crop" ? "" : '<div class="inner"></div>';
+  const w = Math.max(30, Math.min(80, +S.camover_size || 46));
+  const box = over ? `<div class="zone cam over" style="width:${w}%;${S.camover_pos === "bottom" ? "bottom" : "top"}:6%"><span>Вебка</span></div>` : "";
+  ph.innerHTML = `<div class="zone main ${fitCls}" style="flex:100 1 0">${inner}<span>${over ? "Геймплей" : "Основное видео"}</span></div>${box}`;
+  $("#frame-size").textContent = `${S.out_width} × ${S.out_height}`;
+  $("#frame-facts").innerHTML = [["Формат", over ? "Игра + окно вебки" : "Только видео"], ["Вписать", FIT[S.main_fit] || ""],
+    ["Вебка", over ? `${w}% ширины, ${S.camover_pos === "bottom" ? "снизу" : "сверху"}` : "нет"], ["Баннеры", (S.banners || []).length ? `${S.banners.length} шт.` : "нет"]]
+    .map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("");
+}
+
 function hexA(hex, opacity) {
   const h = String(hex || "#000000").replace("#", "");
   const n = parseInt(h.length === 6 ? h : "000000", 16);
@@ -321,7 +343,8 @@ function renderSide() {
     ["subs", "Субтитры", !S.sub_enabled ? "Выключены" : !SPEECH ? "Нет модуля распознавания речи" :
       `${S.sub_font} · ${S.sub_words} сл. · модель ${S.sub_model}${S.sub_translate ? " · перевод на англ." : ""}`],
     ["texts", "Надписи", [S.hook_enabled ? (S.ai_hook ? "подпись от ИИ" : "заголовок") : "", (S.texts || []).length ? `${S.texts.length} своих` : ""].filter(Boolean).join(" · ") || "Нет надписей"],
-    ["filler", "Раскладка", S.layout === "cam" ? `Вебка сверху ${S.cam_ratio}% · геймплей снизу` : "Сдвг-видео: " + fillerTxt],
+    ["filler", "Раскладка", S.layout === "cam" ? `Вебка сверху ${S.cam_ratio}% · геймплей снизу` : S.layout === "camover" ? "Игра на весь кадр, вебка поверх"
+      : S.layout === "full" ? "Только видео на весь кадр" : "Видео + сдвг: " + fillerTxt],
     ["banners", "Баннеры", (S.banners || []).length ? `${S.banners.length} шт. · ${bmode}` : "Нет баннеров"],
     ["publish", "Публикация", accOn ? `${[ACCOUNTS.filter((a) => a.enabled && !isYT(a)).length ? ACCOUNTS.filter((a) => a.enabled && !isYT(a)).length + " TikTok" : "", ACCOUNTS.filter((a) => a.enabled && isYT(a)).length ? ACCOUNTS.filter((a) => a.enabled && isYT(a)).length + " YouTube" : ""].filter(Boolean).join(" + ")} · ${S.tt_auto ? "авто" : "вручную"} · ${S.tt_distribution === "all" ? "во все" : "по очереди"} · ${S.tt_schedule === "slots" ? "в " + S.tt_slots : "пауза " + S.tt_interval + " мин"}` : "Аккаунты не подключены"],
     ["quality", "Качество", `${S.out_width}p · ${QUALITY[S.crf] || "CRF " + S.crf} · ${S.fps} кадров · до ${S.max_height}p с YouTube`],
@@ -329,7 +352,12 @@ function renderSide() {
   ];
   $("#rows").innerHTML = rows.map(([id, k, v]) =>
     `<button class="row" data-drawer="${id}"><span><span class="row-k">${k}</span><span class="row-v">${esc(v)}</span></span><span class="row-a">${id === "publish" ? "Открыть" : "Изменить"}</span></button>`).join("");
-  if ($("#lay-filler")) { $("#lay-filler").hidden = S.layout === "cam"; $("#lay-cam").hidden = S.layout !== "cam"; }
+  if ($("#lay-filler")) {
+    const L = S.layout || "filler";
+    $("#lay-filler").hidden = L !== "filler"; $("#lay-full").hidden = L !== "full";
+    $("#lay-cam").hidden = !["cam", "camover"].includes(L);
+    $("#lay-camh").hidden = L !== "cam"; $("#lay-camover").hidden = L !== "camover";
+  }
   if ($("#ai-box")) { $("#ai-box").hidden = !S.ai_hook; renderAI(); }
   if ($("#hook-outline")) { $("#hook-outline").hidden = S.hook_style !== "outline"; $("#hook-box").hidden = S.hook_style === "outline"; }
   if (!$("#filler-count")) return;
@@ -360,17 +388,26 @@ const DRAWERS = {
     <label class="check"><input type="checkbox" data-k="both_spread"><span>N × X: брать отрывки по всему видео, а не подряд</span></label>
     <p class="note">Время можно писать как <b>90</b> или <b>1:30</b>. Пропуск начала и конца не действует в режиме «Свои моменты».</p>`],
   filler: ["Раскладка", () => `
-    <div class="field"><span class="field-label">Что в кадре</span>
-      <div class="seg block small"><button data-seg="layout" data-v="filler">Видео + сдвг-видео</button><button data-seg="layout" data-v="cam">Вебка + геймплей</button></div></div>
+    <div class="field"><span class="field-label">Формат ролика</span>
+      <div class="fmt-cards">${LAYOUTS.map(([v, n, d, pic]) => `<button class="fmt-card" data-seg="layout" data-v="${v}" title="${esc(d)}"><i class="fmt-pic">${pic}</i><b>${n}</b><span>${d}</span></button>`).join("")}</div></div>
     <div id="lay-cam" class="lay" hidden>
       <div class="field"><span class="field-label">Где вебка на стриме</span>
         <div class="seg block small">${CAM_PRESETS.map(([n, r]) => `<button data-campreset="${r.join(",")}">${n}</button>`).join("")}</div>
         <button class="btn ghost wide" id="btn-cam-pick" style="margin-top:8px">${icon("cam", 14)} Выделить вебку на кадре из видео…</button>
         <span class="hint" id="cam-hint"></span></div>
-      <div class="field"><span class="field-label">Высота вебки</span><div class="range-row"><input type="range" min="25" max="55" data-k="cam_ratio" data-live aria-label="Высота вебки"><b data-showk="cam_ratio"></b></div></div>
+      <div class="field" id="lay-camh"><span class="field-label">Высота вебки</span><div class="range-row"><input type="range" min="25" max="55" data-k="cam_ratio" data-live aria-label="Высота вебки"><b data-showk="cam_ratio"></b></div></div>
+      <div id="lay-camover" hidden>
+        <div class="field"><span class="field-label">Ширина окна вебки, %</span><div class="range-row"><input type="range" min="30" max="80" data-k="camover_size" data-live aria-label="Ширина окна вебки"><b data-showk="camover_size"></b></div></div>
+        <div class="field"><span class="field-label">Где окно вебки</span><div class="seg block small"><button data-seg="camover_pos" data-v="top">Сверху</button><button data-seg="camover_pos" data-v="bottom">Снизу</button></div></div>
+      </div>
       <div class="field"><span class="field-label">Как вписать геймплей</span>
         <div class="seg block small"><button data-seg="main_fit" data-v="crop">Обрезать</button><button data-seg="main_fit" data-v="blur">Размытый фон</button><button data-seg="main_fit" data-v="fit">Полосы</button></div></div>
       <p class="note">Сверху — вебка стримера крупно, снизу — игра. Подпись удобно ставить на стык (Надписи → Где → Стык). Для слежки за стримерами вебку можно задать каждому отдельно — кнопка с камерой у стримера.</p>
+    </div>
+    <div id="lay-full" class="lay" hidden>
+      <div class="field"><span class="field-label">Как вписать видео в вертикальный кадр</span>
+        <div class="seg block small"><button data-seg="main_fit" data-v="crop">Обрезать края</button><button data-seg="main_fit" data-v="blur">Размытый фон</button><button data-seg="main_fit" data-v="fit">Полосы</button></div></div>
+      <p class="note">Только основное видео на весь кадр, без вебки и залипалки. Для горизонтального видео лучше «Размытый фон» — видно всё, а сверху и снизу размытая копия.</p>
     </div>
     <div id="lay-filler" class="lay">
     <label class="switch-row"><span>Добавлять сдвг-видео</span><input type="checkbox" class="switch" data-k="filler_enabled" data-live></label>
@@ -531,7 +568,8 @@ function sameRect(a, b) { return a && b && a.length === 4 && a.every((v, i) => M
 function camHint() {
   const h = $("#cam-hint");
   if (!h) return;
-  const r = S.cam_rect || [];
+  let r = (Array.isArray(S.cam_rect) ? S.cam_rect : []).map(Number);
+  if (r.length !== 4 || r.some((v) => !isFinite(v))) r = CAM_PRESETS[0][1];
   const p = CAM_PRESETS.find(([, x]) => sameRect(x, r));
   h.textContent = p ? `Сейчас: ${p[0].toLowerCase()}` : `Своя область: ${Math.round(r[2] * 100)}% × ${Math.round(r[3] * 100)}% кадра`;
   for (const b of $$("[data-campreset]")) b.classList.toggle("on", sameRect(b.dataset.campreset.split(",").map(Number), r));

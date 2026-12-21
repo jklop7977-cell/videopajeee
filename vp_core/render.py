@@ -211,9 +211,32 @@ def cam_rect(s: Settings):
     return x, y, w, h
 
 
+def uses_filler(s: Settings) -> bool:
+    """Нужна ли сдвг-залипалка: только в раскладке «основное + сдвг-видео»."""
+    return bool(s.filler_enabled) and s.layout == "filler"
+
+
+def camover_box(s: Settings):
+    """«Вебка поверх игры»: (x, y, w, h) окна вебки в кадре."""
+    W, H = even(s.out_width), even(s.out_height)
+    cx, cy, cw, ch = cam_rect(s)
+    w = even(W * max(25, min(90, int(s.camover_size))) / 100.0)
+    # пропорции окна — как у выделенной вебки (по кадру 16:9), но не выше трети кадра
+    h = even(min(H * 0.34, w * (ch * 9) / max(1e-3, cw * 16)))
+    x = even((W - w) / 2)
+    y = even(H * 0.06) if s.camover_pos != "bottom" else even(H - h - H * 0.06)
+    return x, y, w, h
+
+
 def frame_layout(s: Settings, with_filler: bool, src_aspect: float | None = None):
     """(W, H, main_top, main_h, seam, fill_h) — где в кадре основное видео."""
     W, H = even(s.out_width), even(s.out_height)
+    if s.layout == "camover":
+        x, y, w, h = camover_box(s)
+        seam = y + h if s.camover_pos != "bottom" else y
+        return W, H, 0, H, seam, 0
+    if s.layout == "full":
+        return W, H, 0, H, H // 2, 0
     if s.layout == "cam":
         # вебка сверху, геймплей снизу: «основное» для надписей — геймплей, стык — между ними
         cam_h = even(H * max(20, min(60, int(s.cam_ratio))) / 100.0)
@@ -385,6 +408,19 @@ def build_clip_args(main_path, clip_start, clip_len, filler, banners, s: Setting
         fl.append(_fit_chain("[gamesrc]", W, game_h, s.main_fit, fps, "gamev"))
         fl.append("[camv][gamev]vstack=inputs=2:shortest=1[base]")
         main_h, main_top, seam = game_h, game_top, cam_h
+    elif s.layout == "camover":
+        # геймплей на весь кадр, сверху окно вебки с тонкой рамкой и тенью
+        x, y, w, h = cam_rect(s)
+        bx, by, bw, bh = camover_box(s)
+        bd = max(4, even(W * 0.008))
+        fl.append(f"{main_v}split=2[camsrc][gamesrc]")
+        fl.append(
+            f"[camsrc]crop=iw*{w:.4f}:ih*{h:.4f}:iw*{x:.4f}:ih*{y:.4f},"
+            f"scale={bw - 2 * bd}:{bh - 2 * bd}:force_original_aspect_ratio=increase,crop={bw - 2 * bd}:{bh - 2 * bd},"
+            f"pad={bw}:{bh}:{bd}:{bd}:color=white,setsar=1,fps={fps}[camv]")
+        fl.append(_fit_chain("[gamesrc]", W, H, s.main_fit, fps, "gamev"))
+        fl.append(f"[gamev][camv]overlay={bx}:{by}:shortest=1[base]")
+        main_h, main_top, seam = H, 0, (by + bh if s.camover_pos != "bottom" else by)
     elif filler:
         fpath, foff = filler
         args += ["-stream_loop", "-1", "-ss", f"{foff:.3f}", "-t", L, "-i", fpath]

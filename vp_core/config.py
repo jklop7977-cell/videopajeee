@@ -88,7 +88,10 @@ class Settings:
     # или фиксированный 16:9 | 4:3 | 1:1 | 4:5
     main_format: str = "ratio"
     main_fit: str = "crop"      # crop | blur | fit
-    layout: str = "filler"      # filler — основное + сдвг-видео | cam — вебка стримера сверху, геймплей снизу
+    layout: str = "filler"      # filler — основное + сдвг-видео | cam — вебка сверху, геймплей снизу
+                                # | camover — геймплей на весь кадр, вебка в рамке поверх | full — только видео
+    camover_size: int = 46      # «вебка поверх»: ширина окна вебки, % ширины кадра
+    camover_pos: str = "top"    # top | bottom — где окно вебки
     cam_rect: list = field(default_factory=lambda: [0.0, 0.0, 0.26, 0.34])  # где вебка в кадре: x, y, ш, в (доли)
     cam_ratio: int = 40         # % высоты ролика под вебку
     out_width: int = 1080
@@ -197,7 +200,7 @@ class Settings:
     mon_poll: int = 60                # проверять, кто в эфире, раз в N секунд
     mon_keep: bool = False            # оставлять записи после нарезки
     mon_upload: bool = False          # выкладывать моменты автоматически (TikTok/YouTube)
-    mon_layout: str = "same"          # same — как в нарезке | cam — вебка + геймплей | filler — со сдвг-видео
+    mon_layout: str = "same"          # same — как в нарезке | cam | camover | full | filler
     mon_ai: bool = False              # ИИ-подпись на стыке (белая + жёлтая строка)
 
     # --- генератор залипалок (режим, параметры, настройки выгрузки) ---

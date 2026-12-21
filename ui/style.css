@@ -698,3 +698,13 @@ details.mon-settings > summary h2 { margin: 0; }
 .vod-cutbar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 14px; justify-content: space-between; padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line-2); box-shadow: 0 -8px 24px rgba(0, 0, 0, .35); }
 #vod-pick, #vod-an { display: flex; flex-direction: column; gap: 14px; }
 #vod-pick[hidden], #vod-an[hidden] { display: none; }
+
+/* ---------- форматы ролика ---------- */
+.fmt-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fmt-card { display: grid; grid-template-columns: 34px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 10px; row-gap: 2px; align-items: center; text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--card-2); color: var(--text-2); }
+.fmt-card .fmt-pic { grid-row: 1 / 3; color: var(--muted); display: grid; place-items: center; }
+.fmt-card b { font-size: 12.5px; color: var(--text); }
+.fmt-card span { font-size: 10.5px; color: var(--muted); line-height: 1.3; }
+.fmt-card:hover { border-color: var(--text-3); }
+.fmt-card.on { border-color: var(--accent); background: var(--accent-soft); }
+.phone .zone.cam.over { position: absolute; left: 50%; transform: translateX(-50%); height: 16%; flex: none; border: 2px solid #fff; border-radius: 4px; z-index: 2; }

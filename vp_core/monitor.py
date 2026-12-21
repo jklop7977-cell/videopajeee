@@ -716,7 +716,7 @@ class Monitor:
         js.ctx_sid = st.id
         js.output_dir = os.path.join(s.output_dir, "Стримеры", safe_dir(st.name))
         js.ctx_streamer, js.ctx_game, js.ctx_title = st.name, st.game, st.title
-        if s.mon_layout in ("cam", "filler"):
+        if s.mon_layout in ("cam", "camover", "full", "filler"):
             js.layout = s.mon_layout
         if st.cam:
             js.cam_rect = list(st.cam)
@@ -725,7 +725,7 @@ class Monitor:
             js.hook_style = "outline"
             js.hook_duration = 0
             js.hook_size = max(int(js.hook_size), 88)
-            if js.layout == "cam" or js.filler_enabled:
+            if js.layout in ("cam", "camover") or (js.layout == "filler" and js.filler_enabled):
                 js.hook_position = "seam"
         job = self.add_job(path, js, f"{st.name} {time.strftime('%d.%m %H-%M', time.localtime(t0))}")
         self.jobs.append((st, job, path, chat_path))
