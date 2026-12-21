@@ -1954,7 +1954,8 @@ function renderStats() {
 // ------------------------------------------------------------ генератор залипалок
 const ZP = { inited: false, preview: null, busy: false, stop: false };
 const Z_LIVE = new Set(["bg", "ballColor", "trail", "speed", "palette", "colorIn", "colorOut", "hue", "ringColor", "spin",
-  "gravity", "lineW", "thick", "rainbowBalls", "counter", "hueStep", "ghosts", "lines", "bgStyle", "title", "title2"]);
+  "gravity", "lineW", "thick", "rainbowBalls", "counter", "hueStep", "ghosts", "lines", "bgStyle", "title", "title2",
+  "skin", "emoji", "soundSet", "melody", "finale", "score"]);
 function zState() {
   if (!S.zalip || typeof S.zalip !== "object") S.zalip = {};
   const z = S.zalip;

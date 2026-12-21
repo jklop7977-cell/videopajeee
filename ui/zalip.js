@@ -42,6 +42,11 @@ const Zalip = (() => {
     { k: "bgStyle", label: "Фон", type: "select", def: "glow", options: [["solid", "Однотонный"], ["glow", "Мягкое свечение"], ["stars", "Звёзды"], ["grid", "Сетка"], ["aurora", "Переливы"]] },
     { k: "title", label: "Заголовок сверху (белый)", type: "text", def: "", ph: "СМОЖЕТ ЛИ ШАРИК" },
     { k: "title2", label: "Вторая строка (жёлтая)", type: "text", def: "", ph: "ВЫБРАТЬСЯ?" },
+    { k: "skin", label: "Вид шарика", type: "select", def: "glow", options: [["glow", "Светящийся"], ["neon", "Неоновое кольцо"], ["fire", "Огонь"], ["metal", "Металл"], ["face", "С глазками"], ["emoji", "Эмодзи"]] },
+    { k: "emoji", label: "Эмодзи для шарика", type: "text", def: "😂", ph: "😂" },
+    { k: "soundSet", label: "Звук ударов", type: "select", def: "soft", options: [["soft", "Мягкий"], ["bell", "Колокольчик"], ["marimba", "Маримба"], ["chip", "8-бит"]] },
+    { k: "melody", label: "Мелодия ударов", type: "select", def: "pent", options: [["pent", "Случайные ноты"], ["ode", "Ода к радости"], ["korob", "Коробейники"], ["twinkle", "Звёздочка"], ["scale", "Гамма вверх-вниз"]] },
+    { k: "finale", label: "Надпись в конце раунда", type: "text", def: "", ph: "ВЫБРАЛСЯ!" },
   ];
   const PALETTE = [
     { k: "palette", label: "Цвета колец", type: "select", def: "gradient", options: [["gradient", "Переход изнутри наружу"], ["rainbow", "Радуга"]] },
@@ -161,19 +166,21 @@ const Zalip = (() => {
     ctx.setTransform(s, 0, 0, s, W / 2, H / 2);
     return s;
   }
+  let SKIN = "glow", EMOJI = "😂";
   function drawBall(ctx, b, scale, trail = true) {
     if (trail && b.trail.length > 2) {
       const n = b.trail.length / 2;
       for (let i = 0; i < n; i++) {
         const a = (i + 1) / n;
         ctx.globalAlpha = a * 0.45;
-        ctx.fillStyle = b.color;
+        ctx.fillStyle = SKIN === "fire" ? hsl(10 + a * 40, 100, 45 + a * 15) : b.color;
         ctx.beginPath();
         ctx.arc(b.trail[i * 2], b.trail[i * 2 + 1], b.r * (0.35 + 0.65 * a), 0, TAU);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
     }
+    if (SKIN !== "glow" && drawSkin(ctx, b, scale)) return;
     ctx.save();
     ctx.shadowColor = b.color;
     ctx.shadowBlur = Math.max(4, b.r * scale * 1.6);
@@ -186,6 +193,45 @@ const Zalip = (() => {
     ctx.beginPath();
     ctx.arc(b.x - b.r * 0.3, b.y - b.r * 0.3, b.r * 0.32, 0, TAU);
     ctx.fill();
+  }
+  function drawSkin(ctx, b, scale) {
+    const r = b.r;
+    ctx.save();
+    if (SKIN === "neon") {
+      ctx.shadowColor = b.color; ctx.shadowBlur = Math.max(6, r * scale * 2.2);
+      ctx.strokeStyle = b.color; ctx.lineWidth = r * 0.35;
+      ctx.beginPath(); ctx.arc(b.x, b.y, r * 0.8, 0, TAU); ctx.stroke();
+      ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.beginPath(); ctx.arc(b.x, b.y, r * 0.22, 0, TAU); ctx.fill();
+    } else if (SKIN === "fire") {
+      const g = ctx.createRadialGradient(b.x - r * 0.2, b.y - r * 0.2, r * 0.1, b.x, b.y, r * 1.1);
+      g.addColorStop(0, "#FFF6C2"); g.addColorStop(0.35, "#FFC233"); g.addColorStop(0.75, "#FF5A1F"); g.addColorStop(1, "rgba(200,30,10,0)");
+      ctx.shadowColor = "#FF6A00"; ctx.shadowBlur = Math.max(6, r * scale * 2);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, r * 1.1, 0, TAU); ctx.fill();
+    } else if (SKIN === "metal") {
+      const g = ctx.createRadialGradient(b.x - r * 0.35, b.y - r * 0.35, r * 0.05, b.x, b.y, r);
+      g.addColorStop(0, "#FFFFFF"); g.addColorStop(0.3, "#D9DEE6"); g.addColorStop(0.8, "#7A8494"); g.addColorStop(1, "#3B4250");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, TAU); ctx.fill();
+      ctx.strokeStyle = b.color; ctx.lineWidth = r * 0.12; ctx.stroke();
+    } else if (SKIN === "face") {
+      ctx.shadowColor = b.color; ctx.shadowBlur = Math.max(4, r * scale);
+      ctx.fillStyle = b.color; ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, TAU); ctx.fill();
+      ctx.shadowBlur = 0;
+      const sp = Math.hypot(b.vx, b.vy) || 1, lx = b.vx / sp * r * 0.12, ly = b.vy / sp * r * 0.12;
+      for (const s of [-1, 1]) {
+        const ex = b.x + s * r * 0.35, ey = b.y - r * 0.15;
+        ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(ex, ey, r * 0.27, 0, TAU); ctx.fill();
+        ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(ex + lx, ey + ly, r * 0.13, 0, TAU); ctx.fill();
+      }
+    } else if (SKIN === "emoji") {
+      // эмодзи рисуем в экранных координатах, чтобы шрифт не размывался
+      const m = ctx.getTransform(), X = m.a * b.x + m.c * b.y + m.e, Y = m.b * b.x + m.d * b.y + m.f, R = Math.abs(r * Math.hypot(m.a, m.b));
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.font = `${Math.max(6, R * 2.15)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(EMOJI || "😂", X, Y + R * 0.08);
+    } else { ctx.restore(); return false; }
+    ctx.restore();
+    return true;
   }
   function arcWithGap(ctx, R, gapAng, half) {
     ctx.beginPath();
@@ -1403,8 +1449,288 @@ const Zalip = (() => {
         if (st.end && !st.gemOn) bigText(ctx, "ДОБРАЛСЯ!", "#FFFFFF");
       },
     },
+    // --------------------------------------------- 10. захват цвета
+    // Поле поделено между командами. Шарик команды летает по своей территории и перекрашивает
+    // чужие клетки, о которые ударяется. Кто захватил больше к концу раунда — победил.
+    territory: {
+      name: "Захват цвета",
+      desc: "Шарики команд перекрашивают чужие клетки, о которые бьются. В конце — у кого больше поля",
+      params: [
+        { k: "teams", label: "Команд", type: "range", min: 2, max: 4, step: 1, def: 2 },
+        { k: "cells", label: "Клеток в ряду", type: "range", min: 10, max: 48, step: 1, def: 24 },
+        { k: "perTeam", label: "Шариков у команды", type: "range", min: 1, max: 4, step: 1, def: 2 },
+        { k: "vel", label: "Скорость шариков", type: "range", min: 0.4, max: 3, step: 0.05, def: 1.6 },
+        { k: "ballR", label: "Размер шарика (доля клетки)", type: "range", min: 0.2, max: 0.9, step: 0.01, def: 0.42 },
+        { k: "round", label: "Длина раунда, сек", type: "range", min: 15, max: 180, step: 5, def: 45 },
+        { k: "score", label: "Счёт сверху", type: "bool", def: true },
+      ],
+      create(p, rnd) {
+        const N = Math.round(p.cells), T = Math.round(p.teams), size = 1.8, c = size / N, x0 = -size / 2;
+        const grid = new Uint8Array(N * N);
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+          // 2 команды — пополам, 3 — тремя полосами, 4 — четвертями
+          grid[j * N + i] = T === 2 ? (i < N / 2 ? 0 : 1) : T === 3 ? Math.min(2, Math.floor(i / (N / 3))) : (i < N / 2 ? 0 : 1) + (j < N / 2 ? 0 : 2);
+        }
+        const balls = [];
+        for (let t = 0; t < T; t++) {
+          for (let k = 0; k < Math.round(p.perTeam); k++) {
+            // старт — где-нибудь внутри своей территории
+            let x, y, tries = 0;
+            do { x = x0 + (0.5 + rnd() * (N - 1)) * c; y = x0 + (0.5 + rnd() * (N - 1)) * c; tries++; }
+            while (grid[Math.floor((y - x0) / c) * N + Math.floor((x - x0) / c)] !== t && tries < 500);
+            const a = rnd() * TAU, b = makeBall(x, y, Math.cos(a) * p.vel, Math.sin(a) * p.vel, c * p.ballR, STR_COLORS[t][0]);
+            b.team = t;
+            balls.push(b);
+          }
+        }
+        return { N, T, c, x0, grid, balls, t: 0, parts: [], end: 0, flips: 0 };
+      },
+      step(st, p, dt, ev, rnd) {
+        st.t += dt;
+        stepParticles(st.parts, 0, dt);
+        if (st.end) { st.end += dt; if (st.end > 2.4) st.done = true; return; }
+        const { N, c, x0, grid } = st;
+        const cellAt = (x, y) => {
+          const i = Math.floor((x - x0) / c), j = Math.floor((y - x0) / c);
+          return i < 0 || j < 0 || i >= N || j >= N ? -1 : j * N + i;
+        };
+        const flip = (idx, b) => {
+          grid[idx] = b.team;
+          st.flips++;
+          ev.push({ t: st.t, kind: "bounce", i: st.flips });
+          const cx = x0 + (idx % N + 0.5) * c, cy = x0 + (Math.floor(idx / N) + 0.5) * c;
+          for (let q = 0; q < 3; q++) {
+            const a = rnd() * TAU;
+            st.parts.push({ x: cx, y: cy, vx: Math.cos(a) * 0.25, vy: Math.sin(a) * 0.25, life: 1, ttl: 0.4 + rnd() * 0.3, s: c * 0.25, c: b.color });
+          }
+        };
+        const lim = x0 + N * c;
+        for (const b of st.balls) {
+          // по x
+          b.x += b.vx * dt;
+          const ex = b.x + Math.sign(b.vx) * b.r;
+          if (ex < x0 || ex > lim) { b.vx = -b.vx; b.x = clamp(b.x, x0 + b.r, lim - b.r); ev.push({ t: st.t, kind: "bounce", i: st.flips }); }
+          else {
+            const id = cellAt(ex, b.y);
+            if (id >= 0 && grid[id] !== b.team) { flip(id, b); b.vx = -b.vx; b.x += b.vx * dt; }
+          }
+          // по y
+          b.y += b.vy * dt;
+          const ey = b.y + Math.sign(b.vy) * b.r;
+          if (ey < x0 || ey > lim) { b.vy = -b.vy; b.y = clamp(b.y, x0 + b.r, lim - b.r); ev.push({ t: st.t, kind: "bounce", i: st.flips }); }
+          else {
+            const id = cellAt(b.x, ey);
+            if (id >= 0 && grid[id] !== b.team) { flip(id, b); b.vy = -b.vy; b.y += b.vy * dt; }
+          }
+          // чуть меняем угол, чтобы шарик не застревал в одной траектории
+          const a = Math.atan2(b.vy, b.vx) + (rnd() - 0.5) * 0.02;
+          b.vx = Math.cos(a) * p.vel; b.vy = Math.sin(a) * p.vel;
+        }
+        if (st.t > p.round) {
+          st.end = 1e-6;
+          ev.push({ t: st.t, kind: "break", i: st.flips });
+        }
+      },
+      draw(ctx, st, p, W, H) {
+        const s = frame(ctx, W, H, p.bg);
+        const { N, c, x0, grid } = st;
+        for (let t = 0; t < st.T; t++) {
+          ctx.fillStyle = mix(STR_COLORS[t][0], "#000000", 0.45);
+          ctx.beginPath();
+          for (let k = 0; k < N * N; k++) if (grid[k] === t) ctx.rect(x0 + (k % N) * c, x0 + Math.floor(k / N) * c, c + 0.001, c + 0.001);
+          ctx.fill();
+        }
+        // тонкая сетка
+        ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.lineWidth = 1 / s;
+        ctx.beginPath();
+        for (let i = 0; i <= N; i++) { ctx.moveTo(x0 + i * c, x0); ctx.lineTo(x0 + i * c, x0 + N * c); ctx.moveTo(x0, x0 + i * c); ctx.lineTo(x0 + N * c, x0 + i * c); }
+        ctx.stroke();
+        drawParticles(ctx, st.parts);
+        for (const b of st.balls) { pushTrail(b, p.trail); drawBall(ctx, b, s); }
+        // счёт: доля поля у каждой команды
+        const cnt = new Array(st.T).fill(0);
+        for (let k = 0; k < N * N; k++) cnt[grid[k]]++;
+        if (p.score) {
+          ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+          const m = Math.min(W, H), bw = m * 0.8, bh = m * 0.035, bx = (W - bw) / 2, by = H / 2 + m * 0.44;
+          let x = bx;
+          for (let t = 0; t < st.T; t++) {
+            const w = bw * cnt[t] / (N * N);
+            ctx.fillStyle = STR_COLORS[t][0]; ctx.fillRect(x, by, w, bh);
+            ctx.fillStyle = "#fff"; ctx.font = `800 ${Math.round(bh * 0.75)}px Inter, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            if (w > bh * 2) ctx.fillText(`${Math.round(cnt[t] / (N * N) * 100)}%`, x + w / 2, by + bh / 2);
+            x += w;
+          }
+          ctx.restore();
+        }
+        if (st.end) {
+          const win = cnt.indexOf(Math.max(...cnt));
+          bigText(ctx, `ПОБЕДИЛ ${STR_COLORS[win][1]}!`, STR_COLORS[win][0]);
+        }
+      },
+    },
+    // --------------------------------------------- 11. гонка шариков
+    // Шарики падают сквозь трассу из гвоздиков и вертушек. Камера едет за лидером.
+    // Кто первым пересёк финиш — победил, остальные места показываются в таблице.
+    race: {
+      name: "Гонка шариков",
+      desc: "Цветные шарики падают сквозь гвоздики и вертушки. Кто первым пересечёт финиш — победил",
+      params: [
+        { k: "racers", label: "Шариков", type: "range", min: 2, max: 8, step: 1, def: 6 },
+        { k: "length", label: "Длина трассы", type: "range", min: 4, max: 16, step: 1, def: 8 },
+        { k: "pegs", label: "Гвоздиков (плотность)", type: "range", min: 0.2, max: 1, step: 0.05, def: 0.6 },
+        { k: "spinners", label: "Вертушек", type: "range", min: 0, max: 20, step: 1, def: 8 },
+        { k: "gravity", label: "Гравитация", type: "range", min: 0.5, max: 4, step: 0.05, def: 1.6 },
+        { k: "ballR", label: "Размер шарика", type: "range", min: 0.025, max: 0.07, step: 0.001, def: 0.042 },
+        { k: "bounce", label: "Упругость", type: "range", min: 0.3, max: 0.95, step: 0.01, def: 0.6 },
+      ],
+      create(p, rnd) {
+        const L = Math.round(p.length), half = 0.88;
+        const pegs = [], spinners = [];
+        const rows = Math.round(L * 7 * p.pegs);
+        for (let r = 0; r < rows; r++) {
+          const y = 0.6 + (r + 0.5) * (L - 1.2) / rows;
+          const n = 5 + (r % 2), off = r % 2 ? 0 : (2 * half) / n / 2;
+          for (let i = 0; i < n; i++) if (rnd() < 0.82) pegs.push({ x: -half + off + (i + 0.5) * (2 * half - off * 2) / n + (rnd() - 0.5) * 0.05, y, r: 0.022 });
+        }
+        for (let i = 0; i < Math.round(p.spinners); i++) {
+          const y = 0.9 + rnd() * (L - 1.8);
+          spinners.push({ x: (rnd() - 0.5) * 1.2, y, len: 0.22 + rnd() * 0.18, a: rnd() * TAU, w: (rnd() < 0.5 ? -1 : 1) * (1.2 + rnd() * 1.8) });
+        }
+        const balls = [];
+        for (let i = 0; i < Math.round(p.racers); i++) {
+          const b = makeBall((i - (p.racers - 1) / 2) * 0.16 + (rnd() - 0.5) * 0.02, 0.1 - rnd() * 0.05, (rnd() - 0.5) * 0.3, 0, p.ballR, RACE_COLORS[i % RACE_COLORS.length][0]);
+          b.name = RACE_COLORS[i % RACE_COLORS.length][1]; b.fin = 0;
+          balls.push(b);
+        }
+        return { L, half, pegs, spinners, balls, t: 0, cam: 0, place: [], end: 0, parts: [] };
+      },
+      step(st, p, dt, ev, rnd) {
+        st.t += dt;
+        stepParticles(st.parts, 0.5, dt);
+        for (const sp of st.spinners) sp.a += sp.w * dt;
+        if (st.end) { st.end += dt; if (st.end > 3) st.done = true; }
+        const e = p.bounce;
+        for (const b of st.balls) {
+          if (b.fin) { b.vy *= 0.9; b.vx *= 0.9; b.y += b.vy * dt; continue; }
+          stepBall(b, p.gravity, dt);
+          const sp0 = Math.hypot(b.vx, b.vy);
+          if (sp0 > 3) { b.vx *= 3 / sp0; b.vy *= 3 / sp0; }
+          // стенки трассы
+          if (b.x < -st.half + b.r) { b.x = -st.half + b.r; b.vx = Math.abs(b.vx) * e; }
+          if (b.x > st.half - b.r) { b.x = st.half - b.r; b.vx = -Math.abs(b.vx) * e; }
+          // гвоздики
+          for (const pg of st.pegs) {
+            if (Math.abs(pg.y - b.y) > 0.12) continue;
+            const dx = b.x - pg.x, dy = b.y - pg.y, d = Math.hypot(dx, dy), min = b.r + pg.r;
+            if (d < min && d > 1e-6) {
+              const nx = dx / d, ny = dy / d;
+              b.x += nx * (min - d); b.y += ny * (min - d);
+              const vn = b.vx * nx + b.vy * ny;
+              if (vn < 0) {
+                b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny;
+                b.vx += (rnd() - 0.5) * 0.08;
+                if (vn < -0.35) ev.push({ t: st.t, kind: "bounce", i: Math.floor(b.y * 3) });
+              }
+            }
+          }
+          // вертушки — вращающиеся отрезки
+          for (const sp of st.spinners) {
+            if (Math.abs(sp.y - b.y) > sp.len + 0.1) continue;
+            const ax = sp.x - Math.cos(sp.a) * sp.len, ay = sp.y - Math.sin(sp.a) * sp.len;
+            const bx = sp.x + Math.cos(sp.a) * sp.len, by = sp.y + Math.sin(sp.a) * sp.len;
+            const vx = bx - ax, vy = by - ay, LL = vx * vx + vy * vy;
+            const tt = clamp(((b.x - ax) * vx + (b.y - ay) * vy) / LL, 0, 1);
+            const px = ax + vx * tt, py = ay + vy * tt, dx = b.x - px, dy = b.y - py, d = Math.hypot(dx, dy), min = b.r + 0.012;
+            if (d < min && d > 1e-6) {
+              const nx = dx / d, ny = dy / d;
+              b.x += nx * (min - d); b.y += ny * (min - d);
+              // скорость точки вертушки в месте удара
+              const rx = px - sp.x, ry = py - sp.y, wx = -sp.w * ry, wy = sp.w * rx;
+              const rvx = b.vx - wx, rvy = b.vy - wy, vn = rvx * nx + rvy * ny;
+              if (vn < 0) {
+                b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny;
+                ev.push({ t: st.t, kind: "bounce", i: 7 + Math.floor(b.y * 2) });
+              }
+            }
+          }
+          if (b.y > st.L) {
+            b.fin = st.place.length + 1;
+            st.place.push(b);
+            ev.push({ t: st.t, kind: "break", i: b.fin });
+            for (let q = 0; q < 40; q++) {
+              const a = rnd() * TAU, s = 0.3 + rnd() * 0.8;
+              st.parts.push({ x: b.x, y: b.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 0.4, life: 1, ttl: 0.6 + rnd() * 0.6, s: 0.012 + rnd() * 0.014, c: b.color });
+            }
+            if (st.place.length === 1) st.end = 1e-6;
+          }
+        }
+        for (let i = 0; i < st.balls.length; i++) for (let j = i + 1; j < st.balls.length; j++) {
+          const a = st.balls[i], b = st.balls[j];
+          if (!a.fin && !b.fin) collideBalls(a, b);
+        }
+        // камера плавно едет за лидером
+        const lead = Math.max(...st.balls.map((b) => b.y));
+        const want = clamp(lead - 0.35, 0, st.L - 0.6);
+        st.cam += (want - st.cam) * Math.min(1, dt * 3);
+        if (st.t > 240) st.done = true;
+      },
+      draw(ctx, st, p, W, H) {
+        const s = frame(ctx, W, H, p.bg);
+        ctx.save();
+        ctx.translate(0, -st.cam);
+        const top = st.cam - 1.3, bot = st.cam + 1.3;
+        // стенки
+        ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 0.012;
+        ctx.beginPath(); ctx.moveTo(-st.half, Math.max(0, top)); ctx.lineTo(-st.half, Math.min(st.L, bot));
+        ctx.moveTo(st.half, Math.max(0, top)); ctx.lineTo(st.half, Math.min(st.L, bot)); ctx.stroke();
+        // финиш — шахматная полоса
+        if (st.L > top && st.L < bot) {
+          const n = 16, w = 2 * st.half / n;
+          for (let i = 0; i < n; i++) for (let j = 0; j < 2; j++) {
+            ctx.fillStyle = (i + j) % 2 ? "#fff" : "#111";
+            ctx.fillRect(-st.half + i * w, st.L + j * w, w, w);
+          }
+        }
+        // гвоздики
+        ctx.fillStyle = "rgba(255,255,255,.85)";
+        ctx.beginPath();
+        for (const pg of st.pegs) if (pg.y > top && pg.y < bot) { ctx.moveTo(pg.x + pg.r, pg.y); ctx.arc(pg.x, pg.y, pg.r, 0, TAU); }
+        ctx.fill();
+        // вертушки
+        ctx.lineCap = "round"; ctx.lineWidth = 0.024;
+        for (const sp of st.spinners) {
+          if (sp.y < top - 0.5 || sp.y > bot + 0.5) continue;
+          ctx.strokeStyle = hsl(sp.y * 40 + 180, 85, 60);
+          ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 8;
+          ctx.beginPath();
+          ctx.moveTo(sp.x - Math.cos(sp.a) * sp.len, sp.y - Math.sin(sp.a) * sp.len);
+          ctx.lineTo(sp.x + Math.cos(sp.a) * sp.len, sp.y + Math.sin(sp.a) * sp.len);
+          ctx.stroke();
+        }
+        ctx.shadowBlur = 0;
+        drawParticles(ctx, st.parts);
+        for (const b of st.balls) { pushTrail(b, p.trail); drawBall(ctx, b, s); }
+        ctx.restore();
+        // таблица: место и цвет
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+        const m = Math.min(W, H), fs = Math.round(m * 0.03);
+        const order = [...st.balls].sort((a, b) => (a.fin || 99) - (b.fin || 99) || b.y - a.y);
+        ctx.font = `800 ${fs}px Inter, sans-serif`; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+        const x = W / 2 + m * 0.36, y0 = H / 2 - m * 0.4;
+        order.forEach((b, i) => {
+          const y = y0 + i * fs * 1.5;
+          ctx.fillStyle = b.color; ctx.beginPath(); ctx.arc(x, y, fs * 0.4, 0, TAU); ctx.fill();
+          ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.fillText(String(i + 1), x + fs * 0.7, y);
+        });
+        ctx.restore();
+        if (st.end && st.place[0]) bigText(ctx, `${st.place[0].name} ПОБЕДИЛ!`, st.place[0].color);
+      },
+    },
   };
 
+  const RACE_COLORS = [["#FF3B5C", "КРАСНЫЙ"], ["#3BC7FF", "ГОЛУБОЙ"], ["#7CFF6B", "ЗЕЛЁНЫЙ"], ["#FFD23F", "ЖЁЛТЫЙ"],
+    ["#B26BFF", "ФИОЛЕТОВЫЙ"], ["#FF8A3D", "ОРАНЖЕВЫЙ"], ["#FF6BD5", "РОЗОВЫЙ"], ["#FFFFFF", "БЕЛЫЙ"]];
   // цвета и названия шариков в «Битве струн»
   const STR_COLORS = [["#FF3B5C", "КРАСНЫЙ"], ["#3BC7FF", "ГОЛУБОЙ"], ["#7CFF6B", "ЗЕЛЁНЫЙ"], ["#FFD23F", "ЖЁЛТЫЙ"],
     ["#B26BFF", "ФИОЛЕТОВЫЙ"], ["#FF8A3D", "ОРАНЖЕВЫЙ"]];
@@ -1447,6 +1773,7 @@ const Zalip = (() => {
         o[x.k] = hslToHex(h, 90, x.k === "colorOut" ? 52 : 62);
       } else if (x.type === "select" && x.k === "palette") o[x.k] = r() < 0.5 ? "gradient" : "rainbow";
       else if (x.type === "select" && x.k === "bgStyle") o[x.k] = ["glow", "stars", "grid", "aurora", "solid"][Math.floor(r() * 5)];
+      else if (x.type === "select" && x.k === "skin") o[x.k] = ["glow", "glow", "neon", "fire", "metal", "face"][Math.floor(r() * 6)];
     }
     if (mode === "rings") o.inner = Math.min(o.inner, o.outer - 0.2);
     if (mode === "spiral") {   // чтобы раунд не растягивался на минуты
@@ -1477,7 +1804,7 @@ const Zalip = (() => {
       for (let i = 0; i < SUB; i++) {
         if (this.st.done) {
           this.pause += h;
-          if (this.pause > 0.6) { this.round++; this.st = M.create(this.p, this.rnd, this.st); this.pause = 0; }
+          if (this.pause > (this.p.finale ? 1.8 : 0.6)) { this.round++; this.st = M.create(this.p, this.rnd, this.st); this.pause = 0; }
           continue;
         }
         const ev = [];
@@ -1488,17 +1815,40 @@ const Zalip = (() => {
     }
     draw(ctx, W, H) {
       BG_STYLE = this.p.bgStyle || "solid"; BG_T = this.time;
+      SKIN = this.p.skin || "glow"; EMOJI = this.p.emoji || "😂";
       MODES[this.mode].draw(ctx, this.st, this.p, W, H);
       drawTitle(ctx, W, H, this.p.title, this.p.title2);
+      if (this.st.done && this.p.finale) {
+        // вспышка и надпись между раундами
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+        const a = Math.max(0, 0.55 - this.pause * 1.6);
+        if (a > 0) { ctx.fillStyle = `rgba(255,255,255,${a})`; ctx.fillRect(0, 0, W, H); }
+        ctx.restore();
+        const k = Math.min(1, this.pause * 5);
+        ctx.save(); ctx.globalAlpha = k;
+        bigText(ctx, String(this.p.finale).toUpperCase(), "#FFD400");
+        ctx.restore();
+      }
     }
   }
 
   // ---------------------------------------------------------- звук
   const SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];  // пентатоника
   function noteFreq(i, base = 261.63) { const k = SCALE[((i % SCALE.length) + SCALE.length) % SCALE.length] + 12 * Math.floor((i % 20) / 10); return base * Math.pow(2, k / 12); }
+  // мелодии — полутона от до первой октавы (народные и классика, без авторских прав)
+  const MELODIES = {
+    ode: [4, 4, 5, 7, 7, 5, 4, 2, 0, 0, 2, 4, 4, 2, 2, 4, 4, 5, 7, 7, 5, 4, 2, 0, 0, 2, 4, 2, 0, 0],
+    korob: [4, -1, 0, 2, 0, -1, -3, -3, 0, 4, 2, 0, -1, 0, 2, 4, 0, -3, -3, 2, 5, 9, 7, 5, 4, 0, 4, 2, 0, -1, -1, 0, 2, 4, 0, -3, -3],
+    twinkle: [0, 0, 7, 7, 9, 9, 7, 5, 5, 4, 4, 2, 2, 0, 7, 7, 5, 5, 4, 4, 2, 7, 7, 5, 5, 4, 4, 2],
+    scale: [0, 2, 4, 5, 7, 9, 11, 12, 11, 9, 7, 5, 4, 2],
+  };
+  const SND = { set: "soft", melody: "pent", n: 0 };
+  function setSoundStyle(p) { SND.set = p.soundSet || "soft"; SND.melody = p.melody || "pent"; SND.n = 0; }
   function scheduleSound(ac, dest, e, t0) {
     const isBreak = e.kind === "break";
-    const f = isBreak ? noteFreq(e.i + 5, 523.25) : noteFreq(e.i);
+    const mel = MELODIES[SND.melody];
+    const f = mel ? 261.63 * Math.pow(2, (mel[SND.n++ % mel.length] + (isBreak ? 12 : 0)) / 12) : isBreak ? noteFreq(e.i + 5, 523.25) : noteFreq(e.i);
+    if (SND.set !== "soft") return voice(ac, dest, f, t0, isBreak);
     const o = ac.createOscillator(), g = ac.createGain();
     o.type = isBreak ? "sine" : "triangle";
     o.frequency.setValueAtTime(f, t0);
@@ -1513,6 +1863,20 @@ const Zalip = (() => {
       o2.type = "sine"; o2.frequency.setValueAtTime(f * 1.5, t0);
       g2.gain.setValueAtTime(0.0001, t0); g2.gain.exponentialRampToValueAtTime(0.15, t0 + 0.01); g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.7);
       o2.connect(g2).connect(dest); o2.start(t0); o2.stop(t0 + 0.75);
+    }
+  }
+  // другие наборы звука: колокольчик, маримба, 8-бит
+  function voice(ac, dest, f, t0, big) {
+    const parts = SND.set === "bell" ? [[1, 0.22, 1.6, "sine"], [2.76, 0.06, 0.9, "sine"], [5.4, 0.03, 0.5, "sine"]]
+      : SND.set === "marimba" ? [[1, 0.3, 0.45, "sine"], [4, 0.05, 0.12, "sine"]]
+      : [[1, 0.09, big ? 0.35 : 0.14, "square"]];
+    for (const [mul, vol, dur, type] of parts) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = type; o.frequency.setValueAtTime(f * mul, t0);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(vol * (big ? 1.4 : 1), t0 + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur * (big ? 1.5 : 1));
+      o.connect(g).connect(dest); o.start(t0); o.stop(t0 + dur * (big ? 1.5 : 1) + 0.05);
     }
   }
   function thin(events, minGap = 0.035) {
@@ -1553,7 +1917,7 @@ const Zalip = (() => {
       this.playing = true; this.sound = false; this.ac = null; this.last = 0; this.evIdx = 0;
       requestAnimationFrame((t) => this.loop(t));
     }
-    set(mode, params, seed) { this.run = new Run(mode, params, seed); this.evIdx = 0; }
+    set(mode, params, seed) { this.run = new Run(mode, params, seed); this.evIdx = 0; setSoundStyle(this.run.p); }
     loop(ts) {
       requestAnimationFrame((t) => this.loop(t));
       const dt = this.last ? Math.min(0.05, (ts - this.last) / 1000) : 0;
@@ -1562,6 +1926,7 @@ const Zalip = (() => {
       if (this.playing) this.run.advance(dt);
       this.run.draw(this.ctx, this.canvas.width, this.canvas.height);
       if (this.sound && this.ac) {
+        if (SND.set !== (this.run.p.soundSet || "soft") || SND.melody !== (this.run.p.melody || "pent")) setSoundStyle(this.run.p);
         const evs = this.run.events;
         for (; this.evIdx < evs.length; this.evIdx++) {
           const e = evs[this.evIdx];
@@ -1606,6 +1971,7 @@ const Zalip = (() => {
         await new Promise((r) => setTimeout(r, 0));
       }
     }
+    setSoundStyle(run.p);
     const wav = sound ? await renderAudio(run.events, seconds) : null;
     return call("zalip_end", id, wav);
   }
