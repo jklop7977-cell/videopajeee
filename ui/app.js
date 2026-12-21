@@ -1336,9 +1336,10 @@ function showPage(p) {
   for (const b of $$(".rail-btn")) b.classList.toggle("active", b.dataset.page === p);
   for (const s of $$(".page")) s.hidden = s.id !== "page-" + p;
   // панель «Кадр и настройки» нужна только нарезке и стримерам — остальным страницам отдаём всю ширину
-  const app = $(".app"); if (app) app.classList.toggle("wide", !["cut", "streamers"].includes(p));
+  const app = $(".app"); if (app) app.classList.toggle("wide", !["cut", "streamers", "vods"].includes(p));
   if (p === "publish") { renderAccounts(); renderCaptionExample(); renderSchedule(); }
   if (p === "calendar") calRefresh();
+  if (p === "vods") { renderVodChips(); if (VOD.an && VOD.an.state === "chat") vodPoll(); }
   if (p === "stats") renderStatsAccounts();
   if (p === "streamers") renderMonitor(LAST.monitor);
   if (p === "zalip") { const first = !ZP.inited; zInit(); if (!first) zCanvasSize(); zCount(); }
@@ -2099,3 +2100,155 @@ async function boot() {
 
 if (window.__SLOP__) boot();
 else window.addEventListener("pywebviewready", boot);
+
+// ------------------------------------------------------------ записи стримов: выбор прошлого эфира и разбор по реакции чата
+const VOD = { login: "", name: "", avatar: "", list: [], cur: null, sel: new Set(), timer: null, minScore: 30 };
+const fmtHMS = (sec) => { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0"); };
+const fmtDate = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; };
+function vodTwitchT(sec) { sec = Math.round(sec); return `${Math.floor(sec / 3600)}h${Math.floor(sec % 3600 / 60)}m${sec % 60}s`; }
+function scoreColor(s) { return s >= 80 ? "var(--live)" : s >= 55 ? "var(--accent)" : s >= 30 ? "var(--warn)" : "var(--faint)"; }
+function renderVodChips() {
+  const names = ((LAST.monitor && LAST.monitor.streamers) || []).filter((s) => s.kind === "twitch");
+  setHTML($("#vod-chips"), names.length ? `<span class="hint">Из «Стримеров»:</span>` + names.map((s) =>
+    `<button class="vod-chip${s.key === VOD.login ? " on" : ""}" data-vodlogin="${esc(s.key)}">${s.avatar ? `<img src="${esc(s.avatar)}" alt="">` : ""}${esc(s.name)}</button>`).join("") : "");
+}
+async function vodLoad(text) {
+  text = (text || $("#vod-input").value || "").trim();
+  if (!text) return $("#vod-input").focus();
+  $("#vod-input").value = text;
+  setHTML($("#vod-list"), `<div class="empty small">Загружаю записи…</div>`);
+  const r = await api("vod_list", text);
+  if (!r.ok) { setHTML($("#vod-list"), ""); return toast(r.error, true); }
+  Object.assign(VOD, { login: r.login, name: r.name, avatar: r.avatar, list: r.vods });
+  renderVodChips();
+  setHTML($("#vod-list"), r.vods.length ? r.vods.map((v) => `<button class="vod-card" data-vodid="${esc(v.id)}">
+      <div class="vod-thumb">${v.thumb ? `<img src="${esc(v.thumb)}" alt="" loading="lazy">` : icon("film", 22)}<em>${fmtHMS(v.duration)}</em></div>
+      <b title="${esc(v.title)}">${esc(v.title || "Без названия")}</b>
+      <span>${fmtDate(v.created)}${v.game ? " · " + esc(v.game) : ""}${v.views ? " · " + fmtNum(v.views) + " просм." : ""}</span></button>`).join("")
+    : `<div class="empty small">У ${esc(r.name)} нет сохранённых записей. Twitch хранит записи 7–60 дней, и стример может их выключить.</div>`);
+  $("#vod-list-head").textContent = `Записи ${r.name}`;
+  $("#vod-pick").hidden = false; $("#vod-an").hidden = true;
+}
+async function vodAnalyze(id) {
+  const v = VOD.list.find((x) => String(x.id) === String(id));
+  if (!v) return;
+  VOD.cur = v; VOD.sel = new Set();
+  $("#vod-pick").hidden = true; $("#vod-an").hidden = false;
+  setHTML($("#vod-an-head"), `<button class="icon-btn" id="vod-back" title="К списку записей" aria-label="Назад">‹</button>
+    <div class="vod-thumb sm">${v.thumb ? `<img src="${esc(v.thumb)}" alt="">` : ""}</div>
+    <div class="vod-an-t"><b>${esc(v.title || "Без названия")}</b><span>${esc(VOD.name)} · ${fmtDate(v.created)} · ${fmtHMS(v.duration)}${v.game ? " · " + esc(v.game) : ""}</span></div>
+    <button class="btn ghost small" data-vodopen="0">Открыть на Twitch</button>`);
+  await api("vod_analyze", v.id, v.duration, Number($("#vod-len").value) || 45);
+  vodPoll();
+}
+async function vodPoll() {
+  clearTimeout(VOD.timer);
+  const a = await api("vod_state");
+  if (!a) return;
+  renderVodAnalysis(a);
+  if (a.state === "chat" && !$("#page-vods").hidden) VOD.timer = setTimeout(vodPoll, 700);
+}
+function renderVodAnalysis(a) {
+  VOD.an = a;
+  const busy = a.state === "chat";
+  $("#vod-progress").hidden = !busy;
+  if (busy) {
+    $("#vod-bar").style.width = `${Math.round(a.progress * 100)}%`;
+    $("#vod-pstatus").textContent = `Собираю чат записи… ${Math.round(a.progress * 100)}% · сообщений: ${fmtNum(a.count)}`;
+  }
+  if (a.state === "error") { setHTML($("#vod-moments"), `<div class="mon-error">${esc(a.error)}</div>`); return; }
+  if (a.state !== "done") { setHTML($("#vod-moments"), ""); drawVodChart(null); return; }
+  drawVodChart(a);
+  const list = a.moments.filter((m) => m.score >= VOD.minScore);
+  $("#vod-found").textContent = `Найдено моментов: ${a.moments.length} · по чату (${fmtNum(a.count)} сообщений)`;
+  setHTML($("#vod-moments"), list.map((m) => {
+    const on = VOD.sel.has(m.start);
+    return `<div class="vm${on ? " on" : ""}" data-vm="${m.start}">
+      <label class="vm-check"><input type="checkbox" data-vmsel="${m.start}" ${on ? "checked" : ""} aria-label="Выбрать момент"></label>
+      <div class="vm-score" style="--c:${scoreColor(m.score)};--p:${m.score}"><b>${m.score}</b><span>${esc(m.label)}</span></div>
+      <div class="vm-body">
+        <div class="vm-top"><b>${fmtHMS(m.start)} – ${fmtHMS(m.start + m.len)}</b><em class="vm-mood">${esc(m.mood)}</em>
+          <span class="hint">чат ×${m.ratio} от обычного · ${m.msgs} сообщ. · смех ${m.laughs}${m.hype ? ` · хайп ${m.hype}` : ""}</span></div>
+        <div class="vm-tags">${m.top.map(([w, k]) => `<span>${esc(w)} <i>×${k}</i></span>`).join("")}</div>
+        <div class="vm-sample">${m.sample.map((t) => `<span>${esc(t)}</span>`).join("")}</div>
+      </div>
+      <button class="btn ghost small" data-vodopen="${m.start}" title="Посмотреть этот момент на Twitch">Смотреть</button>
+    </div>`;
+  }).join("") || `<div class="empty small">Нет моментов с оценкой от ${VOD.minScore}.</div>`);
+  vodSelInfo();
+}
+function vodSelInfo() {
+  const n = VOD.sel.size;
+  $("#vod-cut").disabled = !n;
+  $("#vod-cut").textContent = n ? `Нарезать выбранные (${n})` : "Отметьте моменты";
+}
+function drawVodChart(a) {
+  const cv = $("#vod-chart"), ctx = cv.getContext("2d");
+  const W = cv.width = cv.clientWidth * 2, H = cv.height = cv.clientHeight * 2;
+  ctx.clearRect(0, 0, W, H);
+  if (!a || !a.chart.length) return;
+  const css = getComputedStyle(document.documentElement), v = (k) => css.getPropertyValue(k).trim();
+  const col = (s) => s >= 80 ? v("--live") : s >= 55 ? v("--accent") : s >= 30 ? v("--warn") || "#F2B544" : v("--faint");
+  const n = a.chart.length, bw = W / n, top = 26;
+  // активность чата — заливка под кривой
+  const g = ctx.createLinearGradient(0, top, 0, H);
+  g.addColorStop(0, "rgba(160,170,255,0.55)"); g.addColorStop(1, "rgba(160,170,255,0.06)");
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.moveTo(0, H);
+  a.chart.forEach((y, i) => ctx.lineTo(i * bw + bw / 2, H - y * (H - top)));
+  ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
+  // моменты: высота отметки — оценка
+  for (const m of [...a.moments].sort((x, y) => x.score - y.score)) {
+    if (m.score < VOD.minScore) continue;
+    const x = (m.start + m.len / 2) / a.duration * W, sel = VOD.sel.has(m.start), c = sel ? "#ffffff" : col(m.score);
+    const y = H - (H - top) * (0.25 + 0.75 * m.score / 100);
+    ctx.globalAlpha = m.score >= 30 || sel ? 1 : 0.45;
+    ctx.fillStyle = c; ctx.fillRect(x - 1.5, y, 3, H - y);
+    ctx.beginPath(); ctx.arc(x, y, sel ? 9 : 7, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+document.addEventListener("click", async (e) => {
+  if (e.target.closest("#vod-go")) return vodLoad();
+  const lg = e.target.closest("[data-vodlogin]");
+  if (lg) return vodLoad(lg.dataset.vodlogin);
+  const card = e.target.closest("[data-vodid]");
+  if (card) return vodAnalyze(card.dataset.vodid);
+  if (e.target.closest("#vod-back")) { api("vod_cancel"); $("#vod-pick").hidden = false; $("#vod-an").hidden = true; return; }
+  const op = e.target.closest("[data-vodopen]");
+  if (op && VOD.cur) return api("open_url", `https://www.twitch.tv/videos/${VOD.cur.id}` + (Number(op.dataset.vodopen) ? `?t=${vodTwitchT(op.dataset.vodopen)}` : ""));
+  const top = e.target.closest("[data-vodtop]");
+  if (top && VOD.an) {
+    const k = Number(top.dataset.vodtop);
+    VOD.sel = new Set(VOD.an.moments.filter((m) => m.score >= VOD.minScore).slice(0, k || 999).map((m) => m.start));
+    if (top.dataset.vodtop === "0") VOD.sel = new Set();
+    return renderVodAnalysis(VOD.an);
+  }
+  if (e.target.closest("#vod-cut")) {
+    const picks = VOD.an.moments.filter((m) => VOD.sel.has(m.start)).sort((x, y) => x.start - y.start).map((m) => [m.start, m.len, m.score]);
+    await flushSave();
+    const r = await api("vod_cut", picks, `${VOD.name} — ${VOD.cur.title}`.slice(0, 90));
+    if (!r.ok) return toast(r.error, true);
+    toast(`В нарезку отправлено моментов: ${r.added}. Оформление — по настройкам справа`);
+    poll();
+  }
+  const row = e.target.closest("[data-vm]");
+  if (row && !e.target.closest("button, input, label")) { const cb = $("[data-vmsel]", row); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change", { bubbles: true })); }
+});
+document.addEventListener("change", async (e) => {
+  const cb = e.target.closest("[data-vmsel]");
+  if (cb) {
+    const k = Number(cb.dataset.vmsel);
+    if (cb.checked) VOD.sel.add(k); else VOD.sel.delete(k);
+    cb.closest(".vm").classList.toggle("on", cb.checked);
+    drawVodChart(VOD.an); vodSelInfo();
+    return;
+  }
+  if (e.target.id === "vod-len" && VOD.an && VOD.an.state === "done") {
+    const a = await api("vod_rescore", Number(e.target.value) || 45);
+    VOD.sel = new Set();
+    if (a) renderVodAnalysis(a);
+  }
+  if (e.target.id === "vod-min") { VOD.minScore = Number(e.target.value) || 0; if (VOD.an) renderVodAnalysis(VOD.an); }
+});
+document.addEventListener("keydown", (e) => { if (e.target.id === "vod-input" && e.key === "Enter") vodLoad(); });

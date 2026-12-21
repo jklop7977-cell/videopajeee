@@ -28,7 +28,7 @@ TIME_FIELDS = {"seg_seconds", "skip_start", "skip_end", "min_tail"}
 _JOB_KEY = {QUEUED: "queued", DONE: "done", FAILED: "failed", CANCELLED: "cancelled"}
 _PHASE = {"download": ("download", "Скачивание"), "probe": ("download", "Анализ"), "speech": ("speech", "Речь"),
           "cut": ("cut", "Нарезка"), "chat": ("download", "Стрим")}
-PRESET_SKIP = {"mon_on", "mon_rights", "ai_key", "ai_keys", "ctx_streamer", "ctx_game", "ctx_title", "ctx_sid", "tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
+PRESET_SKIP = {"mon_on", "mon_rights", "ai_key", "ai_keys", "ctx_streamer", "ctx_game", "ctx_title", "ctx_sid", "stream_ranges", "tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
 _UP_KEY = {U_RUNNING: "upload", U_DONE: "done", U_FAILED: "failed", U_CANCELLED: "cancelled", U_WAITING: "wait"}
 
 
@@ -672,6 +672,68 @@ class Api:
 
     def update_apply(self):
         return self._updater.start()
+
+    # ------------------------------------------------------------ записи стримов
+    def vod_list(self, text):
+        from . import vods
+
+        try:
+            login = vods.login_from(text)
+            r = vods.list_vods(login)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+        r.update(ok=True, login=login)
+        return r
+
+    def vod_analyze(self, vid, duration, length=45, delay=None):
+        from . import vods
+
+        old = getattr(self, "_vod", None)
+        if old and old.state == "chat":
+            old.cancel.set()
+        a = vods.Analysis(vid, duration, length, self._settings.stream_chat_delay if delay is None else delay)
+        self._vod = a
+        threading.Thread(target=a.run, daemon=True).start()
+        return a.view()
+
+    def vod_state(self):
+        a = getattr(self, "_vod", None)
+        return a.view() if a else None
+
+    def vod_rescore(self, length):
+        a = getattr(self, "_vod", None)
+        if not a or a.state != "done":
+            return None
+        a.rescore(max(5.0, min(180.0, float(length))))
+        return a.view()
+
+    def vod_cancel(self):
+        a = getattr(self, "_vod", None)
+        if a:
+            a.cancel.set()
+        return True
+
+    def vod_cut(self, picks, title=""):
+        """Нарезать выбранные моменты записи. picks — [[начало, длина, оценка], …]."""
+        a = getattr(self, "_vod", None)
+        if not a or a.state != "done":
+            return {"ok": False, "error": "Сначала дождитесь разбора записи"}
+        if not picks:
+            return {"ok": False, "error": "Отметьте хотя бы один момент"}
+        s = copy.deepcopy(self._settings)
+        if not s.stream_rights:
+            return {"ok": False, "error": "Подтвердите галочкой, что стример разрешил нарезать его эфиры"}
+        from .stream import tmpdir
+
+        s.split_mode = "stream"
+        s.stream_source = "chat"
+        s.stream_ranges = [[float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 0] for p in picks]
+        s.stream_chat_file = a.chat_file(os.path.join(tmpdir(), f"chat_{a.vid}.txt"))
+        s.parts = len(picks)
+        s.skip_start = s.skip_end = 0.0
+        self._manager.add(f"https://www.twitch.tv/videos/{a.vid}", s, title or "")
+        self._log(f"[записи] В очередь нарезки: {len(picks)} момент(ов) из записи {a.vid}")
+        return {"ok": True, "added": len(picks)}
 
     def _mon_view(self):
         m = self._monitor.view()

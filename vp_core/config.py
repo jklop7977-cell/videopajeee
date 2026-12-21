@@ -182,6 +182,7 @@ class Settings:
     stream_chat_delay: float = 5.0    # чат реагирует на момент с задержкой, сек
     stream_chat_file: str = ""        # свой файл чата (TwitchDownloader JSON, live_chat.json, текст)
     stream_strict: int = 0            # 0 — всегда брать N лучших моментов; 1–3 — только если момент правда яркий
+    stream_ranges: list = field(default_factory=list)  # служебное: моменты, выбранные во «Записях стримов» [[начало, длина, оценка]]
 
     # --- слежка за стримерами (страница «Стримеры») ---
     mon_on: bool = False              # слежка включена (запускается сама при старте программы)

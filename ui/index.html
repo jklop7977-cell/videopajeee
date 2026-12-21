@@ -25,6 +25,9 @@
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg><span class="rail-label">Стримеры</span>
     <span class="badge live" id="badge-live" hidden></span>
   </button>
+  <button class="rail-btn" data-page="vods" aria-label="Записи стримов: разбор по реакции чата" title="Записи стримов: выбрать прошлый эфир и нарезать самое смешное">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/><path d="M7 2h10"/></svg><span class="rail-label">Записи стримов</span>
+  </button>
   <button class="rail-btn" data-page="zalip" aria-label="Генератор залипалок" title="Генератор залипалок">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 12a1.5 1.5 0 1 1 1.5 1.5A3 3 0 0 1 10.5 10.5 4.5 4.5 0 0 1 15 6a6 6 0 0 1 6 6 7.5 7.5 0 0 1-7.5 7.5A9 9 0 0 1 4.5 10.5"/></svg><span class="rail-label">Залипалки</span>
   </button>
@@ -316,6 +319,49 @@
         <h2>Ближайшие</h2>
         <div class="cal-soon" id="cal-soon"></div>
       </aside>
+    </div>
+  </section>
+
+  <!-- ============ ЗАПИСИ СТРИМОВ ============ -->
+  <section class="page" id="page-vods" hidden>
+    <header class="page-head">
+      <div class="ov-title"><h1>Записи стримов</h1><span class="hint">Выберите прошедший эфир — программа оценит каждый момент по реакции чата и нарежет лучшие</span></div>
+    </header>
+    <div class="mon-hero">
+      <div class="mon-add">
+        <label for="vod-input" class="sr">Ник или ссылка на Twitch</label>
+        <input id="vod-input" spellcheck="false" autocomplete="off" placeholder="Ник на Twitch или ссылка на канал, например buster">
+        <button class="btn accent" id="vod-go">Показать записи</button>
+      </div>
+      <div class="vod-chips" id="vod-chips"></div>
+      <label class="check rights"><input type="checkbox" data-k="stream_rights"><span>Стример разрешил нарезать и выкладывать его эфиры <span class="hint">(без этого нарезка не запустится)</span></span></label>
+    </div>
+
+    <div id="vod-pick">
+      <div class="list-head"><h2 id="vod-list-head">Записи</h2></div>
+      <div class="vod-list" id="vod-list"><div class="empty small">Впишите ник стримера сверху — покажу его прошлые эфиры с превью, датой и длиной.</div></div>
+    </div>
+
+    <div id="vod-an" hidden>
+      <div class="card vod-an">
+        <div class="vod-an-head" id="vod-an-head"></div>
+        <div class="vod-progress" id="vod-progress" hidden>
+          <div class="bar"><b id="vod-bar"></b></div><span class="hint" id="vod-pstatus"></span>
+        </div>
+        <div class="vod-chart-wrap"><canvas id="vod-chart"></canvas><span class="hint">Активность чата по ходу стрима. Точки — найденные моменты, цвет — насколько смешно.</span></div>
+      </div>
+      <div class="vod-tools">
+        <span class="hint" id="vod-found"></span>
+        <div class="row-gap" style="margin-left:auto">
+          <label class="vod-ctl">Длина ролика <select id="vod-len"><option value="30">30 сек</option><option value="45" selected>45 сек</option><option value="60">60 сек</option><option value="90">90 сек</option></select></label>
+          <label class="vod-ctl">Показывать от <select id="vod-min"><option value="0">любой оценки</option><option value="30" selected>30</option><option value="55">55 (смешно)</option><option value="80">80 (угар)</option></select></label>
+          <button class="btn ghost small" data-vodtop="5">Топ-5</button>
+          <button class="btn ghost small" data-vodtop="10">Топ-10</button>
+          <button class="btn ghost small" data-vodtop="0">Снять</button>
+        </div>
+      </div>
+      <div class="vod-moments" id="vod-moments"></div>
+      <div class="vod-cutbar"><span class="hint">Ролики оформятся по настройкам справа: раскладка, субтитры, надписи, ИИ-подписи.</span><button class="btn accent" id="vod-cut" disabled>Отметьте моменты</button></div>
     </div>
   </section>
 

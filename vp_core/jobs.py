@@ -160,7 +160,13 @@ class Job:
                                    "или выберите поиск «Авто» / «По звуку».")
 
         # 2) моменты
-        if messages and st.enough_chat(messages, dur):
+        if s.stream_ranges:
+            # выбраны вручную во «Записях стримов» — ничего не ищем
+            moments = [(max(0.0, float(r[0])), max(3.0, float(r[1])), f"выбрано: оценка {int(r[2]) if len(r) > 2 else '—'}")
+                       for r in s.stream_ranges]
+            moments = [(a, min(ln, dur - a), w) for a, ln, w in moments if a < dur - 1]
+            how = "выбор вручную"
+        elif messages and st.enough_chat(messages, dur):
             moments = st.pick_from_chat(messages, dur, n, L, delay=float(s.stream_chat_delay), start=start, end=end,
                                         min_score=CHAT_MIN.get(int(s.stream_strict), 0.0))
             how = chat_from
