@@ -262,7 +262,7 @@ class UploadManager:
             self.tasks.append(t)
         return t
 
-    def enqueue_files(self, files, accounts, distribution, template, tags, total=None, title=None, yt=None, sid=0):
+    def enqueue_files(self, files, accounts, distribution, template, tags, total=None, title=None, yt=None, sid=0, no_mat=True):
         """distribution: 'round' — по очереди на аккаунты, 'all' — каждый ролик во все.
         Раздача идёт отдельно внутри каждой площадки: ролик уходит и в TikTok, и на канал Shorts.
         yt — шаблоны YouTube: {"title": ..., "description": ..., "tags": ...}."""
@@ -279,6 +279,12 @@ class UploadManager:
             f_title, part = title_part_from_file(f)
             f_title = title or f_title
             for platform, accs in groups.items():
+                if platform == "youtube" and no_mat:
+                    from .profanity import is_marked
+
+                    if is_marked(f):
+                        self.log(f"[YouTube] {os.path.basename(f)}: мат в речи — на YouTube не выкладываю")
+                        continue
                 if distribution == "all":
                     targets = accs
                 else:

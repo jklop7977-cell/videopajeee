@@ -329,7 +329,8 @@ class Job:
             words_by = {}
             use_ai = bool(s.hook_enabled and s.ai_hook)
             snap = bool(s.snap_speech and s.split_mode in ("stream", "best") and speech_available())
-            need_words = s.sub_enabled or (use_ai and speech_available()) or snap
+            check_mat = bool(s.yt_no_mat and s.tt_auto and s.yt_active and speech_available())
+            need_words = s.sub_enabled or (use_ai and speech_available()) or snap or check_mat
             if need_words and any(infos[p]["has_audio"] for p in infos):
                 if not speech_available():
                     raise RuntimeError("Модуль распознавания речи не установлен (faster-whisper). "
@@ -425,6 +426,13 @@ class Job:
                     self.detail = f"Проверяю часть {i + 1}"
                     for issue in check_clip(out, out_len):
                         self.warnings.append(f"Часть {i + 1:02d}: {issue}")
+                if words_by and s.yt_no_mat:
+                    from .profanity import has_mat, mark
+
+                    bad = has_mat(words_in(words_by.get(src, []), cs, cl))
+                    if bad:
+                        mark(out)
+                        self.warnings.append(f"Часть {i + 1:02d}: мат в речи ({len(bad)}) — на YouTube не пойдёт")
                 self.clips_done = i + 1
                 self.files.append(out)
 

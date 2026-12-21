@@ -28,7 +28,7 @@ TIME_FIELDS = {"seg_seconds", "skip_start", "skip_end", "min_tail"}
 _JOB_KEY = {QUEUED: "queued", DONE: "done", FAILED: "failed", CANCELLED: "cancelled"}
 _PHASE = {"download": ("download", "Скачивание"), "probe": ("download", "Анализ"), "speech": ("speech", "Речь"),
           "cut": ("cut", "Нарезка"), "chat": ("download", "Стрим")}
-PRESET_SKIP = {"mon_on", "mon_rights", "ai_key", "ai_keys", "ctx_streamer", "ctx_game", "ctx_title", "ctx_sid", "stream_ranges", "tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
+PRESET_SKIP = {"mon_on", "mon_rights", "ai_key", "ai_keys", "ctx_streamer", "ctx_game", "ctx_title", "ctx_sid", "stream_ranges", "yt_active", "tt_client_key", "tt_client_secret", "tt_port", "theme", "yt_client_id", "yt_client_secret", "yt_port"}
 _UP_KEY = {U_RUNNING: "upload", U_DONE: "done", U_FAILED: "failed", U_CANCELLED: "cancelled", U_WAITING: "wait"}
 
 
@@ -270,7 +270,7 @@ class Api:
             return
         added = self._uploads.enqueue_files(job.files, accounts, s.tt_distribution, s.tt_caption,
                                             s.tt_hashtags, total=len(job.files), title=job.title, yt=self._yt_tpl(s),
-                                            sid=s.ctx_sid)
+                                            sid=s.ctx_sid, no_mat=s.yt_no_mat)
         self._log(f"[{job.id}] В очередь публикаций добавлено: {len(added)}")
 
     @staticmethod
@@ -639,6 +639,7 @@ class Api:
     # ------------------------------------------------------------ состояние для окна
     def state(self, log_from=0):
         self.last_ping = time.time()
+        self._settings.yt_active = any(a.platform == "youtube" and a.enabled for a in self._store.accounts)
         jobs = []
         for j in list(self._manager.jobs):
             if j.state == RUNNING:
@@ -1058,7 +1059,7 @@ class Api:
         s = self._settings
         files = sorted(files, key=title_part_from_file)
         added = self._uploads.enqueue_files(files, accounts, s.tt_distribution, s.tt_caption, s.tt_hashtags,
-                                            yt=self._yt_tpl(s))
+                                            yt=self._yt_tpl(s), no_mat=s.yt_no_mat)
         if start and float(start) > time.time() - 60:
             from .uploads import parse_slots
             slots = parse_slots(s.tt_slots) if s.tt_schedule == "slots" else []

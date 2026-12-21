@@ -115,6 +115,8 @@ class Settings:
     tt_port: int = 8765
     tt_stats: bool = False            # запрашивать доступ video.list (нужен продукт Display API)
     tt_auto: bool = False             # выкладывать готовые ролики автоматически
+    yt_no_mat: bool = True            # ролики с матом в речи не выкладывать на YouTube
+    yt_active: bool = False           # служебное: подключён хотя бы один канал YouTube (нужно ли слушать речь на мат)
     tt_distribution: str = "round"    # round — по очереди на аккаунты, all — во все аккаунты
     tt_caption: str = "{title} | часть {part}"
     tt_hashtags: str = "#fyp #рекомендации"
