@@ -69,7 +69,8 @@ def _top_reactions(texts, n=4):
         low = str(t).lower()
         seen = set()
         for w in _TOKEN.findall(low):
-            if re.fullmatch(r"[ахaxh]{4,}", w):
+            if re.fullmatch(r"[ахaxh]{4,}", w) or (len(w) >= 5 and w.count("х") + w.count("x") >= 2
+                                                       and sum(ch in "ахaxhпвэзжы" for ch in w) >= len(w) - 1):
                 w = "ахаха"      # «ахахах», «ахаххаха», «xaxa» — одна и та же реакция
             elif re.fullmatch(r"(?:ха|хе|хи){2,}х?", w):
                 w = "хаха"

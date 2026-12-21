@@ -13,6 +13,7 @@ import os
 import re
 
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -238,44 +239,90 @@ _TWITCH_CLIENT = "kimne78kx3ncx6brgo4mv6wki5h1ko"  # публичный client-i
 _TWITCH_HASH = "b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a"
 
 
-def twitch_chat(video_id: str, duration: float, on_progress=None, cancel_event=None):
-    """Чат записи Twitch постранично (тот же запрос, что делает сайт при просмотре записи)."""
-    vid = str(video_id).lstrip("v")
-    out = []
-    cursor = None
-    for _page in range(20000):
-        if cancel_event is not None and cancel_event.is_set():
-            raise Cancelled()
-        var = {"videoID": vid, "cursor": cursor} if cursor else {"videoID": vid, "contentOffsetSeconds": 0}
-        body = json.dumps([{"operationName": "VideoCommentsByOffsetOrCursor", "variables": var,
-                            "extensions": {"persistedQuery": {"version": 1, "sha256Hash": _TWITCH_HASH}}}]).encode()
-        req = urllib.request.Request(_TWITCH_GQL, data=body, method="POST", headers={
-            "Client-Id": _TWITCH_CLIENT, "Content-Type": "text/plain;charset=UTF-8",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+def _twitch_comments(vid: str, offset: int):
+    """Одна страница чата записи начиная с секунды offset: [(секунда, id, текст)]."""
+    var = {"videoID": vid, "contentOffsetSeconds": int(offset)}
+    body = json.dumps([{"operationName": "VideoCommentsByOffsetOrCursor", "variables": var,
+                        "extensions": {"persistedQuery": {"version": 1, "sha256Hash": _TWITCH_HASH}}}]).encode()
+    req = urllib.request.Request(_TWITCH_GQL, data=body, method="POST", headers={
+        "Client-Id": _TWITCH_CLIENT, "Content-Type": "text/plain;charset=UTF-8",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    last = None
+    for attempt in range(4):
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 data = json.loads(r.read().decode("utf-8"))
-        except (urllib.error.URLError, ValueError) as e:
-            if out:
-                break
-            raise RuntimeError(f"чат Twitch недоступен: {e}") from None
-        d = data[0] if isinstance(data, list) else data
-        if d.get("errors"):
-            if out:
-                break
-            raise RuntimeError("чат Twitch недоступен: " + str(d["errors"])[:200])
-        comments = (((d.get("data") or {}).get("video") or {}).get("comments")) or {}
-        edges = comments.get("edges") or []
-        for e in edges:
-            n = e.get("node") or {}
-            frags = ((n.get("message") or {}).get("fragments")) or []
-            out.append((float(n.get("contentOffsetSeconds", 0)), "".join(f.get("text", "") for f in frags)))
-        if on_progress and out and duration:
-            on_progress(min(1.0, out[-1][0] / duration))
-        if not edges or not (comments.get("pageInfo") or {}).get("hasNextPage"):
             break
-        cursor = edges[-1].get("cursor")
-        time.sleep(0.05)
+        except (urllib.error.URLError, ValueError, OSError) as e:
+            last = e
+            time.sleep(0.6 * (attempt + 1))
+    else:
+        raise RuntimeError(f"чат Twitch недоступен: {last}")
+    d = data[0] if isinstance(data, list) else data
+    comments = (((d.get("data") or {}).get("video") or {}).get("comments")) or {}
+    if d.get("errors") and not comments:
+        raise RuntimeError("чат Twitch недоступен: " + str(d["errors"])[:200])
+    out = []
+    for e in comments.get("edges") or []:
+        n = e.get("node") or {}
+        frags = ((n.get("message") or {}).get("fragments")) or []
+        out.append((float(n.get("contentOffsetSeconds", 0)), n.get("id") or "", "".join(f.get("text", "") for f in frags)))
+    return out
+
+
+def twitch_chat(video_id: str, duration: float, on_progress=None, cancel_event=None, workers: int = 6):
+    """Чат записи Twitch. Листаем по времени записи (по курсору Twitch теперь отдаёт только первую страницу):
+    запись делится на участки, каждый участок читается своим потоком, повторы убираются по id сообщения."""
+    import concurrent.futures as cf
+
+    vid = str(video_id).lstrip("v")
+    duration = max(1.0, float(duration or 0))
+    first = _twitch_comments(vid, 0)   # заодно проверка, что чат вообще отдаётся
+    n = max(1, min(int(workers), int(duration // 600) + 1))
+    bounds = [duration * i / n for i in range(n + 1)]
+    done = [0.0] * n
+    seen, out, lock = set(), [], threading.Lock()
+
+    def add(rows):
+        with lock:
+            for t, mid, text in rows:
+                key = mid or (t, text)
+                if key not in seen:
+                    seen.add(key)
+                    out.append((t, text))
+
+    add(first)
+
+    def part(k):
+        pos, end = bounds[k], bounds[k + 1]
+        while pos < end:
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            rows = _twitch_comments(vid, int(pos))
+            add(rows)
+            if not rows:
+                pos += 30          # тишина в чате — шагаем дальше
+            else:
+                last = max(t for t, _m, _x in rows)
+                # следующая страница — с секунды последнего сообщения (+1, если страница не сдвинулась)
+                pos = last + 1 if last <= pos else last
+            done[k] = min(1.0, (pos - bounds[k]) / max(1.0, end - bounds[k]))
+            if on_progress:
+                on_progress(sum(done) / n)
+
+    with cf.ThreadPoolExecutor(max_workers=n) as ex:
+        futs = [ex.submit(part, k) for k in range(n)]
+        errors = []
+        for f in futs:
+            try:
+                f.result()
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+    if cancel_event is not None and cancel_event.is_set():
+        raise Cancelled()
+    if errors and len(out) < 50:
+        raise RuntimeError(str(errors[0]))
+    out.sort(key=lambda x: x[0])
     return out
 
 
