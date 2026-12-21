@@ -716,3 +716,6 @@ details.mon-settings > summary h2 { margin: 0; }
 .vp u b { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
 .vp em { font-style: normal; font-weight: 700; color: var(--text-2); min-width: 18px; }
 .vod-cutbar .check { font-size: 12.5px; }
+
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+#sched-smart { display: flex; flex-direction: column; gap: 10px; } #sched-smart[hidden] { display: none; }

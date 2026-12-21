@@ -44,6 +44,76 @@ def next_slot(after: float, slots) -> float:
     return after
 
 
+def _hm(text, default):
+    m = re.match(r"\s*(\d{1,2})[:.](\d{2})", str(text or ""))
+    return (int(m.group(1)) % 24, int(m.group(2)) % 60) if m else default
+
+
+class Warmup:
+    """«Умное» расписание: сколько роликов аккаунт уже выложил по дням и когда начал.
+    Первые warm_days дней — warm_start роликов в день, потом warm_full. Время — случайное в окне дня."""
+
+    def __init__(self):
+        self.path = os.path.join(app_dir(), "warmup.json")
+        try:
+            with open(self.path, "r", encoding="utf-8") as f:
+                self.data = json.load(f)
+        except (OSError, ValueError):
+            self.data = {}
+
+    def save(self):
+        try:
+            with open(self.path, "w", encoding="utf-8") as f:
+                json.dump(self.data, f)
+        except OSError:
+            pass
+
+    def note(self, open_id, when=None):
+        when = when or time.time()
+        d = self.data.setdefault(open_id, {"first": when, "days": {}})
+        day = time.strftime("%Y-%m-%d", time.localtime(when))
+        d["days"][day] = d["days"].get(day, 0) + 1
+        # старые дни не храним
+        for k in sorted(d["days"])[:-40]:
+            d["days"].pop(k, None)
+        self.save()
+
+    def limit(self, open_id, day_ts, warm):
+        days, start, full = warm
+        first = (self.data.get(open_id) or {}).get("first") or day_ts
+        return max(1, start if (day_ts - first) / 86400 < max(0, days) else full)
+
+    def count(self, open_id, day_ts):
+        return ((self.data.get(open_id) or {}).get("days") or {}).get(time.strftime("%Y-%m-%d", time.localtime(day_ts)), 0)
+
+    def next_time(self, open_id, after, win, warm, rnd=None, planned=0):
+        """Когда аккаунту выложить следующий ролик: не раньше after, в окне дня, не больше лимита на день.
+        planned — сколько роликов уже раскидано на этот день сверх выложенных (для календаря)."""
+        import random
+
+        rnd = rnd or random.random
+        h1, m1 = _hm(win[0], (10, 0))
+        h2, m2 = _hm(win[1], (22, 0))
+        base = dt.datetime.fromtimestamp(after)
+        for day in range(0, 60):
+            d = (base + dt.timedelta(days=day)).date()
+            a = dt.datetime(d.year, d.month, d.day, h1, m1).timestamp()
+            b = dt.datetime(d.year, d.month, d.day, h2, m2).timestamp()
+            if b <= a:
+                b += 86400
+            lo = max(a, after)
+            if lo >= b - 60:
+                continue
+            left = self.limit(open_id, a, warm) - self.count(open_id, a) - (planned if day == 0 else 0)
+            if left <= 0:
+                planned = 0
+                continue
+            # окно делим на оставшиеся ролики и берём случайную точку в первой доле — ролики не слипаются
+            span = (b - lo) / left
+            return lo + span * (0.15 + 0.7 * rnd())
+        return after + 3600
+
+
 def log_publication(task, acc, status: str):
     """Строка в журнал публикаций (CSV в папке настроек, открывается в Excel)."""
     path = os.path.join(app_dir(), "publications.csv")
@@ -112,6 +182,7 @@ class UploadManager:
         self._rr_by = {}
         self.history: list[tuple[int, float]] = []   # (id стримера, когда вышло) — для «Вышло за сутки»
         self._saved_sig = None
+        self.warm = Warmup()
         self._load()
         threading.Thread(target=self._scheduler, daemon=True).start()
 
@@ -164,9 +235,20 @@ class UploadManager:
                 return True
         return False
 
-    def plan(self, tasks, start: float, interval_min: float, slots):
-        """Раздать ролики по времени начиная со start: у каждого аккаунта — через интервал или по слотам."""
+    def plan(self, tasks, start: float, interval_min: float, slots, smart=None):
+        """Раздать ролики по времени начиная со start: у каждого аккаунта — через интервал, по слотам
+        или (smart = (окно, прогрев)) в случайное время окна с учётом лимита на день."""
         cur = {}
+        if smart:
+            planned = {}
+            for t in tasks:
+                c = cur.get(t.open_id, start)
+                day = (t.open_id, time.strftime("%Y-%m-%d", time.localtime(c)))
+                t.at = self.warm.next_time(t.open_id, c, smart[0], smart[1], planned=planned.get(day, 0))
+                dk = (t.open_id, time.strftime("%Y-%m-%d", time.localtime(t.at)))
+                planned[dk] = planned.get(dk, 0) + 1
+                cur[t.open_id] = t.at + 600
+            return
         for t in tasks:
             c = cur.get(t.open_id, start)
             at = next_slot(c, slots) if slots else c
@@ -272,6 +354,8 @@ class UploadManager:
                 if slots and allowed == 0:
                     # по расписанию: первый ролик аккаунта ждёт ближайшего слота
                     allowed = self.next_allowed[t.open_id] = next_slot(now - 30, slots)
+                if cfg.get("schedule") == "smart" and allowed == 0 and not t.at:
+                    allowed = self.next_allowed[t.open_id] = self.warm.next_time(t.open_id, now, cfg["win"], cfg["warm"])
                 if now < allowed:
                     t.state = WAITING
                     same_day = time.localtime(allowed).tm_yday == time.localtime(now).tm_yday
@@ -288,6 +372,7 @@ class UploadManager:
         """Примерное время выхода каждого ролика в очереди — для календаря."""
         step = max(0.0, float(cfg.get("interval") or 0)) * 60
         cur = {}
+        planned = {}
         for t in self.tasks:
             if t.state == RUNNING:
                 t.eta = now
@@ -299,6 +384,17 @@ class UploadManager:
                 t.eta = max(t.at, now)
                 continue
             c = max(now, cur.get(t.open_id, 0), self.next_allowed.get(t.open_id, 0))
+            if cfg.get("schedule") == "smart":
+                # без случайности: середина своей доли окна, с учётом уже раскиданных на этот день
+                day = time.strftime("%Y-%m-%d", time.localtime(c))
+                key = (t.open_id, day)
+                n = planned.get(key, 0)
+                t.eta = c if c == self.next_allowed.get(t.open_id) and not n else \
+                    self.warm.next_time(t.open_id, c, cfg["win"], cfg["warm"], rnd=lambda: 0.5, planned=n)
+                dk = (t.open_id, time.strftime("%Y-%m-%d", time.localtime(t.eta)))
+                planned[dk] = planned.get(dk, 0) + 1
+                cur[t.open_id] = t.eta + 600
+                continue
             t.eta = next_slot(c, slots) if slots else c
             cur[t.open_id] = t.eta + max(step, 60)
 
@@ -384,8 +480,11 @@ class UploadManager:
                 if t.state == DONE:
                     now = time.time()
                     t.done_at = now
+                    self.warm.note(t.open_id, now)
                     self.history = [h for h in self.history if h[1] > now - 86400] + [(t.sid, now)]
-                    if cfg.get("schedule") == "slots" and parse_slots(cfg.get("slots", "")):
+                    if cfg.get("schedule") == "smart":
+                        self.next_allowed[t.open_id] = self.warm.next_time(t.open_id, time.time() + 600, cfg["win"], cfg["warm"])
+                    elif cfg.get("schedule") == "slots" and parse_slots(cfg.get("slots", "")):
                         self.next_allowed[t.open_id] = next_slot(time.time() + 60, parse_slots(cfg["slots"]))
                     else:
                         self.next_allowed[t.open_id] = time.time() + max(0, float(cfg["interval"])) * 60

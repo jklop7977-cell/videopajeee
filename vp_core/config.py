@@ -128,7 +128,12 @@ class Settings:
     yt_description: str = "{title}\nЧасть {part} из {total}"
     yt_tags: str = "#shorts"
 
-    tt_schedule: str = "interval"     # interval — пауза между постами | slots — в заданное время
+    tt_schedule: str = "interval"     # interval — пауза между постами | slots — в заданное время | smart — прогрев и случайное время
+    tt_win_from: str = "10:00"        # «Умно»: выкладывать только в это окно дня
+    tt_win_to: str = "22:00"
+    warm_days: int = 7                # первые N дней аккаунта — прогрев
+    warm_start: int = 2               # роликов в день на прогреве
+    warm_full: int = 5                # роликов в день после прогрева
     tt_slots: str = "10:00, 14:00, 19:00"
 
     # --- субтитры по речи ---

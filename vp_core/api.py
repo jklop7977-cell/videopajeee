@@ -193,6 +193,7 @@ class Api:
         s = self._settings
         return {"key": s.tt_client_key, "secret": s.tt_client_secret, "interval": s.tt_interval,
                 "schedule": s.tt_schedule, "slots": s.tt_slots,
+                "win": (s.tt_win_from, s.tt_win_to), "warm": (int(s.warm_days), int(s.warm_start), int(s.warm_full)),
                 "yt_id": s.yt_client_id, "yt_secret": s.yt_client_secret}
 
     def _dialog(self, kind, title="", multiple=False, types=None, directory=""):
@@ -1061,7 +1062,8 @@ class Api:
         if start and float(start) > time.time() - 60:
             from .uploads import parse_slots
             slots = parse_slots(s.tt_slots) if s.tt_schedule == "slots" else []
-            self._uploads.plan(added, max(time.time(), float(start)), s.tt_interval, slots)
+            smart = ((s.tt_win_from, s.tt_win_to), (int(s.warm_days), int(s.warm_start), int(s.warm_full))) if s.tt_schedule == "smart" else None
+            self._uploads.plan(added, max(time.time(), float(start)), s.tt_interval, slots, smart)
             self._log(f"[TikTok] Запланировано публикаций: {len(added)} с {time.strftime('%d.%m %H:%M', time.localtime(float(start)))}")
             return {"ok": True, "added": len(added)}
         self._log(f"[TikTok] В очередь добавлено публикаций: {len(added)}")

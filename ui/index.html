@@ -270,6 +270,7 @@
           <div class="seg small">
             <button data-seg="tt_schedule" data-v="interval">С паузой</button>
             <button data-seg="tt_schedule" data-v="slots">По расписанию</button>
+            <button data-seg="tt_schedule" data-v="smart">Умно: прогрев</button>
           </div>
         </div>
         <div class="field inline" id="sched-interval">
@@ -280,6 +281,18 @@
           <label class="field-label" for="tt_slots">Время публикаций (каждый аккаунт и канал — один ролик в каждое время)</label>
           <input id="tt_slots" data-k="tt_slots" spellcheck="false" placeholder="10:00, 14:00, 19:00">
           <span class="hint">Программа должна быть открыта в это время.</span>
+        </div>
+        <div id="sched-smart" hidden>
+          <div class="grid2">
+            <div class="field"><label class="field-label" for="tt_win_from">Выкладывать с</label><input id="tt_win_from" data-k="tt_win_from" placeholder="10:00"></div>
+            <div class="field"><label class="field-label" for="tt_win_to">до</label><input id="tt_win_to" data-k="tt_win_to" placeholder="22:00"></div>
+          </div>
+          <div class="grid3">
+            <div class="field"><label class="field-label" for="warm_days">Прогрев, дней</label><input id="warm_days" data-k="warm_days" class="num" style="width:100%"></div>
+            <div class="field"><label class="field-label" for="warm_start">На прогреве, в день</label><input id="warm_start" data-k="warm_start" class="num" style="width:100%"></div>
+            <div class="field"><label class="field-label" for="warm_full">Потом, в день</label><input id="warm_full" data-k="warm_full" class="num" style="width:100%"></div>
+          </div>
+          <p class="hint">Новый аккаунт первые дни выкладывает понемногу, потом больше. Время каждого ролика — случайное внутри окна дня, ролики не идут подряд. Считается отдельно для каждого аккаунта и канала.</p>
         </div>
         <div class="example" id="caption-example"></div>
         <button class="btn accent wide" id="btn-upload-files">Выложить готовые ролики…</button>

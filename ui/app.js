@@ -346,7 +346,7 @@ function renderSide() {
     ["filler", "Раскладка", S.layout === "cam" ? `Вебка сверху ${S.cam_ratio}% · геймплей снизу` : S.layout === "camover" ? "Игра на весь кадр, вебка поверх"
       : S.layout === "full" ? "Только видео на весь кадр" : "Видео + сдвг: " + fillerTxt],
     ["banners", "Баннеры", (S.banners || []).length ? `${S.banners.length} шт. · ${bmode}` : "Нет баннеров"],
-    ["publish", "Публикация", accOn ? `${[ACCOUNTS.filter((a) => a.enabled && !isYT(a)).length ? ACCOUNTS.filter((a) => a.enabled && !isYT(a)).length + " TikTok" : "", ACCOUNTS.filter((a) => a.enabled && isYT(a)).length ? ACCOUNTS.filter((a) => a.enabled && isYT(a)).length + " YouTube" : ""].filter(Boolean).join(" + ")} · ${S.tt_auto ? "авто" : "вручную"} · ${S.tt_distribution === "all" ? "во все" : "по очереди"} · ${S.tt_schedule === "slots" ? "в " + S.tt_slots : "пауза " + S.tt_interval + " мин"}` : "Аккаунты не подключены"],
+    ["publish", "Публикация", accOn ? `${[ACCOUNTS.filter((a) => a.enabled && !isYT(a)).length ? ACCOUNTS.filter((a) => a.enabled && !isYT(a)).length + " TikTok" : "", ACCOUNTS.filter((a) => a.enabled && isYT(a)).length ? ACCOUNTS.filter((a) => a.enabled && isYT(a)).length + " YouTube" : ""].filter(Boolean).join(" + ")} · ${S.tt_auto ? "авто" : "вручную"} · ${S.tt_distribution === "all" ? "во все" : "по очереди"} · ${S.tt_schedule === "slots" ? "в " + S.tt_slots : S.tt_schedule === "smart" ? `прогрев ${S.warm_start}→${S.warm_full} в день` : "пауза " + S.tt_interval + " мин"}` : "Аккаунты не подключены"],
     ["quality", "Качество", `${S.out_width}p · ${QUALITY[S.crf] || "CRF " + S.crf} · ${S.fps} кадров · до ${S.max_height}p с YouTube`],
     ["output", "Сохранение", `${shortPath(S.output_dir)} · одновременно ${S.parallel}`],
   ];
@@ -1162,7 +1162,7 @@ function calAddModal(ds) {
   const [h0, m0] = firstSlot().split(":").map(Number);
   let t = new Date(Number(ds || dayStart(new Date()).getTime())); t.setHours(h0, m0, 0, 0);
   if (t.getTime() < now) t = new Date(now + 10 * 60000);
-  const rule = S.tt_schedule === "slots" ? "по вашим слотам: " + esc(S.tt_slots || "") : `каждые ${S.tt_interval || 0} мин`;
+  const rule = S.tt_schedule === "slots" ? "по вашим слотам: " + esc(S.tt_slots || "") : S.tt_schedule === "smart" ? `в случайное время с ${esc(S.tt_win_from)} до ${esc(S.tt_win_to)}, с учётом прогрева` : `каждые ${S.tt_interval || 0} мин`;
   modal("Запланировать ролики", `<div class="grid2"><div class="field"><label class="field-label" for="cal-sd">День</label><input type="date" id="cal-sd" value="${toLocalInput(t.getTime() / 1000).slice(0, 10)}"></div>
     <div class="field"><label class="field-label" for="cal-start">Первый ролик в</label><input type="time" id="cal-start" value="${hhmm(t)}"></div></div>
     <p class="hint">Следующие — ${rule} на каждом аккаунте (меняется на странице «Публикация» → «Как выкладывать»).</p>`, [
@@ -1927,8 +1927,9 @@ async function applyLoaded(r) {
 
 // ------------------------------------------------------------ расписание
 function renderSchedule() {
-  $("#sched-interval").hidden = S.tt_schedule === "slots";
+  $("#sched-interval").hidden = S.tt_schedule !== "interval";
   $("#sched-slots").hidden = S.tt_schedule !== "slots";
+  if ($("#sched-smart")) $("#sched-smart").hidden = S.tt_schedule !== "smart";
 }
 
 // ------------------------------------------------------------ статистика
